@@ -460,13 +460,21 @@ export default function App() {
   useEffect(() => {
     if (showWelcome) {
       void setWindowModeSafe("welcome");
-    } else if (settingsOpen) {
-      void setWindowModeSafe("modal");
-    } else if (expanded) {
-      void setWindowModeSafe("expanded");
-    } else {
-      void setWindowModeSafe("collapsed");
+      return;
     }
+    if (settingsOpen) {
+      void setWindowModeSafe("modal");
+      return;
+    }
+    if (expanded) {
+      void setWindowModeSafe("expanded");
+      return;
+    }
+    // Wait for the CSS collapse animation (260ms) to finish smoothly before shrinking the OS window
+    const t = window.setTimeout(() => {
+      void setWindowModeSafe("collapsed");
+    }, 290);
+    return () => window.clearTimeout(t);
   }, [expanded, settingsOpen, showWelcome]);
 
   useEffect(() => {
@@ -667,7 +675,7 @@ export default function App() {
   return (
     <div
       className={`w-full h-full flex flex-col items-center justify-start pt-0 select-none ${
-        inTauri ? "bg-transparent" : "apple-preview-bg"
+        inTauri ? "in-tauri bg-transparent" : "apple-preview-bg"
       }`}
     >
       {/* Persistent hidden audio element for Quran Radio */}

@@ -107,7 +107,7 @@ export const DhikrTab: React.FC = () => {
         </button>
       </div>
 
-      <div className="text-center text-[10px] text-[#8e8e93]/85 pt-0.5">
+      <div className="text-center text-[12px] font-medium text-[#d1d1d6] pt-1">
         اذكر جدتي وجدي وخالتي بدعوة صادقة بالرحمة والمغفرة 🤍
       </div>
     </div>

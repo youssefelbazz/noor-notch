@@ -75,13 +75,32 @@ fn center_window_middle(window: &tauri::WebviewWindow, logical_width: f64, logic
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("mailto:")) {
+        return Err("Unsupported URL scheme".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn set_window_mode(app: tauri::AppHandle, mode: String) {
     if let Some(window) = app.get_webview_window("main") {
         match mode.as_str() {
             "modal" => center_window_middle(&window, 560.0, 640.0),
             "welcome" => center_window_middle(&window, 440.0, 440.0),
-            "expanded" => center_window_top(&window, 620.0, 360.0),
-            _ => center_window_top(&window, 440.0, 108.0),
+            "expanded" => center_window_top(&window, 620.0, 340.0),
+            _ => center_window_top(&window, 420.0, 96.0),
         }
     }
 }
@@ -222,6 +241,7 @@ pub fn run() {
             get_system_metrics,
             set_notch_expanded,
             set_window_mode,
+            open_external_url,
             register_toggle_shortcut
         ])
         .setup(|app| {

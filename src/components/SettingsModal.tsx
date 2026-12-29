@@ -19,7 +19,12 @@ import {
   Timer,
 } from "lucide-react";
 import { CITIES, detectCityIdFromTimezone, searchCitiesOnline } from "../data/cities";
-import { checkForUpdatesSafe } from "../utils/tauriBridge";
+import {
+  checkForUpdatesSafe,
+  openExternalUrlSafe,
+  playSoftAdhan,
+  playSoftChime,
+} from "../utils/tauriBridge";
 import {
   ALL_TABS,
   AppSettings,
@@ -179,7 +184,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = await checkForUpdatesSafe();
     if (!res.available) {
       setUpdateStatus(
-        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.1) ✓" : "You're on the latest version (v1.0.1) ✓"
+        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.2) ✓" : "You're on the latest version (v1.0.2) ✓"
       );
       setUpdating(false);
       return;
@@ -1107,7 +1112,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <MacSelect<PrayerSound>
               value={settings.prayerSound}
               isRtl={isRtl}
-              onChange={(v) => onChange({ prayerSound: v })}
+              onChange={(v) => {
+                onChange({ prayerSound: v });
+                if (v === "raindrop") playSoftChime();
+                else if (v === "adhan") playSoftAdhan();
+              }}
               options={[
                 { value: "raindrop", label: t.soundRaindrop },
                 { value: "adhan", label: t.soundAdhan },
@@ -1132,8 +1141,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               description={
                 updateStatus ||
                 (isRtl
-                  ? "الإصدار الحالي v1.0.1 — تحديث تلقائي من GitHub"
-                  : "Current version v1.0.1 — auto-update via GitHub")
+                  ? "الإصدار الحالي v1.0.2 — تحديث تلقائي من GitHub"
+                  : "Current version v1.0.2 — auto-update via GitHub")
               }
             />
             <button
@@ -1174,21 +1183,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               : "Share this app with friends for ongoing reward & dua 🤍"}
           </div>
           <div className="flex items-center justify-center gap-3 pt-1 text-[10.5px] text-[#98989d]" dir="ltr">
-            <a
-              href="https://www.linkedin.com/in/youssefelbaz/"
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
+              onClick={() => void openExternalUrlSafe("https://www.linkedin.com/in/youssefelbaz/")}
               className="hover:text-[#0a84ff] transition-colors"
             >
               LinkedIn
-            </a>
+            </button>
             <span className="opacity-35">•</span>
-            <a
-              href="mailto:youssefelbaz119@gmail.com"
+            <button
+              type="button"
+              onClick={() => void openExternalUrlSafe("mailto:youssefelbaz119@gmail.com")}
               className="hover:text-[#0a84ff] transition-colors"
             >
               youssefelbaz119@gmail.com
-            </a>
+            </button>
           </div>
         </div>
       </div>

@@ -207,6 +207,19 @@
   color: #ffffff;
 }
 
+/* Remove heavy outer drop-shadows inside Tauri transparent WebView2 so no dark box/bar ever clips */
+.in-tauri .apple-notch,
+.in-tauri .apple-notch[data-island-theme="liquid"],
+.in-tauri .apple-notch[data-island-theme="midnight"],
+.in-tauri .apple-notch[data-island-theme="light"],
+.in-tauri .macos-settings-window {
+  box-shadow: none !important;
+}
+.in-tauri .apple-notch[data-island-theme="light"] {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-top: none;
+}
+
 /* macOS System Settings Window styling (exact match to screenshots) */
 .macos-settings-window {
   background: #1e2022;

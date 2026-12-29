@@ -1,7 +1,7 @@
 {
   "name": "noor-notch",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A sleek black Dynamic Island-style desktop notch for Windows with Prayer Times, Quranic Verses, Water Reminders, and System Monitor.",
   "type": "module",
   "scripts": {

@@ -89,6 +89,19 @@ export async function setAutoStartSafe(enabled: boolean): Promise<void> {
 
 export type WindowMode = "collapsed" | "expanded" | "welcome" | "modal";
 
+export async function openExternalUrlSafe(url: string): Promise<void> {
+  if (isTauriEnv()) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external_url", { url });
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export async function setWindowModeSafe(mode: WindowMode): Promise<void> {
   if (!isTauriEnv()) return;
   try {
