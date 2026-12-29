@@ -1,0 +1,47 @@
+name: Release Noor Notch
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build and publish Tauri installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          tagName: v__VERSION__
+          releaseName: "Noor Notch v__VERSION__"
+          releaseBody: |
+            > 🤍 **صدقة جارية** على روح **جدتي، وجدي، وخالتي** رحمهم الله جميعًا — لكل من استخدم هذا البرنامج أو انتفع به، نرجو منكم دعوةً صادقةً لهم بالرحمة والمغفرة:
+            > *«اللَّهُمَّ اغْفِرْ لَهُمْ وَارْحَمْهُمْ، وَاجْعَلْ قُبُورَهُمْ رَوْضَةً مِنْ رِيَاضِ الْجَنَّةِ.»*
+
+            ---
+            Download the Windows installer (`.exe` / `.msi`) below to run **Noor Notch**.
+            إن أعجبك البرنامج، شاركه مع أصدقائك بنية الأجر والدعاء.
+          releaseDraft: false
+          prerelease: false

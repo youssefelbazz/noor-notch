@@ -1,0 +1,1167 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  BarChart3,
+  BookOpen,
+  Check,
+  Droplets,
+  Folder,
+  Moon,
+  Paperclip,
+  Radio,
+  Settings,
+  Sun,
+  Timer,
+  Volume2,
+} from "lucide-react";
+import { detectCityIdFromTimezone, getCityById } from "./data/cities";
+import { QURAN_VERSES } from "./data/verses";
+import {
+  AppSettings,
+  ClipboardEntry,
+  DEFAULT_SETTINGS,
+  NotchTab,
+  ShelfFile,
+  SystemMetrics,
+} from "./types";
+import { computePrayerSchedule, formatCountdown } from "./utils/prayer";
+import {
+  fetchSystemMetrics,
+  isTauriEnv,
+  playSoftAdhan,
+  playSoftChime,
+  readClipboardSafe,
+  registerGlobalShortcutSafe,
+  resizeNotchWindow,
+  sendNativeNotificationSafe,
+  setAutoStartSafe,
+} from "./utils/tauriBridge";
+import { PrayerTab } from "./components/PrayerTab";
+import { DhikrTab } from "./components/DhikrTab";
+import { SystemTab } from "./components/SystemTab";
+import { WaterTab } from "./components/WaterTab";
+import { TimerTab } from "./components/TimerTab";
+import { QuranTab } from "./components/QuranTab";
+import { RADIO_STATIONS, RadioTab } from "./components/RadioTab";
+import { ClipboardTab } from "./components/ClipboardTab";
+import { ShelfTab } from "./components/ShelfTab";
+import { SettingsModal } from "./components/SettingsModal";
+import { WelcomeModal } from "./components/WelcomeModal";
+
+const SETTINGS_KEY = "noor-notch-apple-v5";
+const WELCOME_KEY = "noor-notch-welcome-seen-v1";
+const WATER_KEY = "noor-notch-water-v1";
+
+function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) {
+      return { ...DEFAULT_SETTINGS, cityId: detectCityIdFromTimezone() };
+    }
+    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } as AppSettings;
+    if (!["apple", "liquid", "midnight", "light"].includes(merged.islandTheme)) {
+      merged.islandTheme = DEFAULT_SETTINGS.islandTheme;
+    }
+    return merged;
+  } catch {
+    return { ...DEFAULT_SETTINGS, cityId: detectCityIdFromTimezone() };
+  }
+}
+
+function getTodayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function loadWaterCups(): number {
+  try {
+    const raw = localStorage.getItem(WATER_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { date: string; cups: number };
+    return parsed.date === getTodayKey() ? parsed.cups : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export default function App() {
+  const inTauri = isTauriEnv();
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+  const [expanded, setExpanded] = useState<boolean>(settings.pinnedOpen || !inTauri);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [showWelcome, setShowWelcome] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem(WELCOME_KEY);
+    } catch {
+      return true;
+    }
+  });
+  const dismissWelcome = () => {
+    setShowWelcome(false);
+    try {
+      localStorage.setItem(WELCOME_KEY, "1");
+    } catch {
+      // ignore
+    }
+  };
+  const [activeTab, setActiveTab] = useState<NotchTab>("prayer");
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  const [cupsToday, setCupsToday] = useState<number>(loadWaterCups);
+  const [waterAlertActive, setWaterAlertActive] = useState<boolean>(false);
+  const [prayerAlertName, setPrayerAlertName] = useState<string | null>(null);
+  const lastNotifiedPrayerRef = useRef<string>("");
+  const [nextWaterAt, setNextWaterAt] = useState<number>(
+    () => Date.now() + loadSettings().waterIntervalMin * 60 * 1000
+  );
+
+  const [verseIndex, setVerseIndex] = useState<number>(0);
+  const [pillMode, setPillMode] = useState<"status" | "verse">("status");
+
+  // Persistent Quran Radio state (keeps playing across tabs & when collapsed!)
+  const radioAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [radioStationIdx, setRadioStationIdx] = useState<number>(0);
+  const [radioPlaying, setRadioPlaying] = useState<boolean>(false);
+  const [radioLoading, setRadioLoading] = useState<boolean>(false);
+  const [radioError, setRadioError] = useState<string | null>(null);
+  const [radioVolume, setRadioVolume] = useState<number>(0.8);
+
+  useEffect(() => {
+    if (radioAudioRef.current) radioAudioRef.current.volume = radioVolume;
+  }, [radioVolume]);
+
+  const disconnectRadioStream = (el: HTMLAudioElement | null) => {
+    if (!el) return;
+    el.pause();
+    el.removeAttribute("src");
+    el.load(); // Forces the browser/WebView to immediately drop the live HTTP stream (0 KB/s)
+  };
+
+  useEffect(() => {
+    return () => disconnectRadioStream(radioAudioRef.current);
+  }, []);
+
+  const toggleRadioPlay = async () => {
+    setRadioError(null);
+    const el = radioAudioRef.current;
+    if (!el) return;
+    if (radioPlaying) {
+      disconnectRadioStream(el);
+      setRadioPlaying(false);
+      return;
+    }
+    try {
+      setRadioLoading(true);
+      const url = RADIO_STATIONS[radioStationIdx].url;
+      el.src = url;
+      await el.play();
+      setRadioPlaying(true);
+    } catch {
+      disconnectRadioStream(el);
+      setRadioError("تعذّر تشغيل البث — تأكد من الاتصال بالإنترنت");
+      setRadioPlaying(false);
+    } finally {
+      setRadioLoading(false);
+    }
+  };
+
+  const switchRadioStation = async (idx: number) => {
+    setRadioStationIdx(idx);
+    setRadioError(null);
+    const el = radioAudioRef.current;
+    if (!el) return;
+    const wasPlaying = radioPlaying;
+    disconnectRadioStream(el);
+    if (wasPlaying) {
+      try {
+        setRadioLoading(true);
+        el.src = RADIO_STATIONS[idx].url;
+        await el.play();
+        setRadioPlaying(true);
+      } catch {
+        disconnectRadioStream(el);
+        setRadioError("تعذّر تشغيل البث");
+        setRadioPlaying(false);
+      } finally {
+        setRadioLoading(false);
+      }
+    }
+  };
+
+  // Apple Timer + Pomodoro state (persists while collapsed and displays alongside prayer/CPU/RAM)
+  const [timerTotalSec, setTimerTotalSec] = useState<number>(0);
+  const [timerRemainingSec, setTimerRemainingSec] = useState<number>(0);
+  const [timerRunning, setTimerRunning] = useState<boolean>(false);
+  const [timerDoneAlert, setTimerDoneAlert] = useState<boolean>(false);
+  const [pomodoroPhase, setPomodoroPhase] = useState<"focus" | "break" | null>(null);
+
+  const startTimer = (seconds: number, phase: "focus" | "break" | null = null) => {
+    setTimerTotalSec(seconds);
+    setTimerRemainingSec(seconds);
+    setPomodoroPhase(phase);
+    setTimerRunning(true);
+    setTimerDoneAlert(false);
+  };
+
+  const adjustTimer = (deltaSeconds: number) => {
+    setTimerRemainingSec((prev) => Math.max(0, prev + deltaSeconds));
+    setTimerTotalSec((prev) => Math.max(prev + deltaSeconds, timerRemainingSec + deltaSeconds, 60));
+  };
+
+  const stopTimer = () => {
+    setTimerRunning(false);
+    setTimerRemainingSec(0);
+    setTimerTotalSec(0);
+    setPomodoroPhase(null);
+    setTimerDoneAlert(false);
+  };
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = window.setInterval(() => {
+      setTimerRemainingSec((prev) => {
+        if (prev <= 1) {
+          if (settings.islandSounds) playSoftChime();
+          if (pomodoroPhase === "focus") {
+            setPomodoroPhase("break");
+            setTimerTotalSec(5 * 60);
+            void sendNativeNotificationSafe("وقت الاستراحة", "أنهيت 25 دقيقة تركيز — استرح 5 دقائق");
+            return 5 * 60;
+          }
+          if (pomodoroPhase === "break") {
+            setPomodoroPhase("focus");
+            setTimerTotalSec(25 * 60);
+            void sendNativeNotificationSafe("عودة للتركيز", "انتهت الاستراحة — بدأت جلسة 25 دقيقة");
+            return 25 * 60;
+          }
+          setTimerRunning(false);
+          setTimerDoneAlert(true);
+          void sendNativeNotificationSafe("انتهى المؤقت", "انتهت مدة المؤقت الذي قمت بضبطه");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerRunning, pomodoroPhase, settings.islandSounds]);
+
+  const formatTimerCompact = (sec: number) => {
+    const safe = Math.max(0, Math.floor(sec));
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    const s = safe % 60;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  };
+
+  const [metrics, setMetrics] = useState<SystemMetrics>({
+    cpu: 15,
+    gpu: 12,
+    ram: 39,
+    disk: 64,
+    downloadKbps: 120,
+    uploadKbps: 38,
+    pingMs: 52,
+  });
+
+  const [history, setHistory] = useState<{
+    cpu: number[];
+    gpu: number[];
+    ram: number[];
+    net: number[];
+  }>({
+    cpu: [12, 14, 13, 16, 14, 19, 15, 17, 15],
+    gpu: [10, 12, 11, 14, 13, 12, 15, 11, 12],
+    ram: [37, 38, 38, 38, 39, 39, 39, 39, 39],
+    net: [280, 120, 45, 22, 60, 18, 30, 15, 12],
+  });
+
+  // Clipboard (Paperclip) & File Shelf state
+  const [clipboardEntries, setClipboardEntries] = useState<ClipboardEntry[]>([]);
+  const [shelfFiles, setShelfFiles] = useState<ShelfFile[]>([]);
+  const [copiedNotice, setCopiedNotice] = useState<boolean>(false);
+  const [volumeLevel, setVolumeLevel] = useState<number>(65);
+  const [volumeHudVisible, setVolumeHudVisible] = useState<boolean>(false);
+  const [brightnessLevel, setBrightnessLevel] = useState<number>(80);
+  const [brightnessHudVisible, setBrightnessHudVisible] = useState<boolean>(false);
+  const copiedTimerRef = useRef<number | null>(null);
+  const volumeTimerRef = useRef<number | null>(null);
+  const brightnessTimerRef = useRef<number | null>(null);
+  const lastClipRef = useRef<string>("");
+
+  const triggerCopiedNotice = () => {
+    if (!settings.showCopiedToast) return;
+    setCopiedNotice(true);
+    if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopiedNotice(false), 1800);
+  };
+
+  const triggerVolumeHud = (nextLevel: number) => {
+    const clamped = Math.min(100, Math.max(0, nextLevel));
+    setVolumeLevel(clamped);
+    if (!settings.showVolumeInIsland) return;
+    setBrightnessHudVisible(false);
+    setVolumeHudVisible(true);
+    if (volumeTimerRef.current) window.clearTimeout(volumeTimerRef.current);
+    volumeTimerRef.current = window.setTimeout(() => setVolumeHudVisible(false), 2000);
+  };
+
+  const triggerBrightnessHud = (nextLevel: number) => {
+    const clamped = Math.min(100, Math.max(0, nextLevel));
+    setBrightnessLevel(clamped);
+    if (!settings.showBrightnessInIsland) return;
+    setVolumeHudVisible(false);
+    setBrightnessHudVisible(true);
+    if (brightnessTimerRef.current) window.clearTimeout(brightnessTimerRef.current);
+    brightnessTimerRef.current = window.setTimeout(
+      () => setBrightnessHudVisible(false),
+      2000
+    );
+  };
+
+  // Listen to browser copy events so "Copied" notice AND Clipboard history capture instantly in preview
+  useEffect(() => {
+    const onCopy = () => {
+      const selected = window.getSelection()?.toString().trim();
+      if (selected) {
+        addClipboardText(selected);
+      } else {
+        triggerCopiedNotice();
+      }
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, [settings.showCopiedToast]);
+  const leaveTimerRef = useRef<number | null>(null);
+
+  const cancelLeaveTimer = () => {
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  const hasActivePillAlert =
+    (Boolean(prayerAlertName) || waterAlertActive || timerDoneAlert) &&
+    settings.showNotifications;
+
+  const handlePointerEnter = () => {
+    cancelLeaveTimer();
+    // Keep the collapsed bar steady while an actionable alert ("تم") is showing
+    if (settings.openOnHover && !settingsOpen && !hasActivePillAlert) {
+      setExpanded(true);
+    }
+  };
+
+  const handlePointerLeave = () => {
+    if (!settings.openOnHover || settings.pinnedOpen || settingsOpen) return;
+    cancelLeaveTimer();
+    leaveTimerRef.current = window.setTimeout(() => {
+      setExpanded(false);
+    }, 220);
+  };
+
+  useEffect(() => () => cancelLeaveTimer(), []);
+
+  const addClipboardText = (text: string) => {
+    setClipboardEntries((prev) => {
+      const filtered = prev.filter((item) => item.text !== text);
+      return [{ id: `${Date.now()}`, text, timestamp: Date.now() }, ...filtered].slice(0, 20);
+    });
+    triggerCopiedNotice();
+  };
+
+  const addShelfFiles = (fileList: FileList) => {
+    const additions: ShelfFile[] = Array.from(fileList).map((f) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name,
+      size: f.size,
+      type: f.type,
+      previewUrl: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined,
+    }));
+    setShelfFiles((prev) => [...additions, ...prev].slice(0, 18));
+  };
+
+  // Auto-poll clipboard in Tauri desktop app
+  useEffect(() => {
+    if (!inTauri) return;
+    const id = setInterval(async () => {
+      const text = await readClipboardSafe();
+      if (text && text !== lastClipRef.current) {
+        lastClipRef.current = text;
+        addClipboardText(text);
+      }
+    }, 2000);
+    return () => clearInterval(id);
+  }, [inTauri]);
+
+  const city = useMemo(
+    () => settings.customCity ?? getCityById(settings.cityId),
+    [settings.cityId, settings.customCity]
+  );
+  const schedule = useMemo(() => computePrayerSchedule(city, now), [city, now]);
+  const currentVerse = QURAN_VERSES[verseIndex];
+
+  const updateSettings = (patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+      if (patch.waterIntervalMin !== undefined) {
+        setNextWaterAt(Date.now() + patch.waterIntervalMin * 60 * 1000);
+      }
+      if (patch.autoStart !== undefined) {
+        void setAutoStartSafe(patch.autoStart);
+      }
+      if (patch.toggleShortcut !== undefined) {
+        void registerGlobalShortcutSafe(patch.toggleShortcut);
+      }
+      return next;
+    });
+  };
+
+  // Register global shortcut on startup & listen for toggle events (Tauri + browser)
+  useEffect(() => {
+    void registerGlobalShortcutSafe(settings.toggleShortcut);
+
+    if (inTauri) {
+      let unlisten: (() => void) | undefined;
+      import("@tauri-apps/api/event").then(({ listen }) => {
+        listen("toggle-notch", () => {
+          cancelLeaveTimer();
+          setExpanded((v) => !v);
+        }).then((fn) => {
+          unlisten = fn;
+        });
+      });
+      return () => {
+        if (unlisten) unlisten();
+      };
+    }
+
+    if (!settings.toggleShortcut || settingsOpen) return;
+    const expected = settings.toggleShortcut.toLowerCase();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+      const parts: string[] = [];
+      if (e.ctrlKey || e.metaKey) parts.push("ctrl");
+      if (e.altKey) parts.push("alt");
+      if (e.shiftKey) parts.push("shift");
+      const key = e.key === " " ? "space" : e.key.toLowerCase();
+      parts.push(key);
+      if (parts.join("+") === expected) {
+        e.preventDefault();
+        cancelLeaveTimer();
+        setExpanded((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [settings.toggleShortcut, settingsOpen, inTauri]);
+
+  useEffect(() => {
+    void resizeNotchWindow(expanded || settingsOpen);
+  }, [expanded, settingsOpen]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const current = new Date();
+      setNow(current);
+
+      if (current.getTime() >= nextWaterAt) {
+        setWaterAlertActive(true);
+        if (settings.islandSounds) playSoftChime();
+        setNextWaterAt(current.getTime() + settings.waterIntervalMin * 60 * 1000);
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [nextWaterAt, settings.waterIntervalMin, settings.islandSounds]);
+
+  useEffect(() => {
+    const intervalMs = Math.max(1, settings.verseIntervalMin) * 60 * 1000;
+    const id = setInterval(() => {
+      setVerseIndex((i) => {
+        const nextIdx = (i + 1) % QURAN_VERSES.length;
+        const nextVerse = QURAN_VERSES[nextIdx];
+        if (settings.showVerseInPill && settings.showNotifications) {
+          setPillMode("verse");
+          if (settings.islandSounds) playSoftChime();
+          void sendNativeNotificationSafe(
+            `آية قرآنية • سورة ${nextVerse.surah}`,
+            `﴿ ${nextVerse.text} ﴾`
+          );
+          setTimeout(() => setPillMode("status"), 15000);
+        }
+        return nextIdx;
+      });
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [settings.verseIntervalMin, settings.showVerseInPill, settings.showNotifications, settings.islandSounds]);
+
+  useEffect(() => {
+    const poll = async () => {
+      const data = await fetchSystemMetrics();
+      setMetrics(data);
+      setHistory((prev) => ({
+        cpu: [...prev.cpu.slice(-11), data.cpu],
+        gpu: [...prev.gpu.slice(-11), data.gpu],
+        ram: [...prev.ram.slice(-11), data.ram],
+        net: [...prev.net.slice(-11), Math.max(0, data.downloadKbps)],
+      }));
+    };
+    void poll();
+    const id = setInterval(poll, 2000);
+    return () => clearInterval(id);
+  }, []);
+
+  const closeSettings = () => {
+    cancelLeaveTimer();
+    setSettingsOpen(false);
+    setExpanded(false);
+  };
+
+  const playPrayerAlertSound = () => {
+    if (!settings.islandSounds || settings.prayerSound === "silent") return;
+    if (settings.prayerSound === "adhan") playSoftAdhan();
+    else playSoftChime();
+  };
+
+  // Detect when an obligatory prayer time arrives and notify once
+  useEffect(() => {
+    const todayStr = now.toISOString().slice(0, 10);
+    for (const p of schedule.prayers) {
+      if (p.key === "sunrise") continue;
+      const diffMs = now.getTime() - p.time.getTime();
+      const notifId = `${todayStr}-${p.key}`;
+      if (diffMs >= 0 && diffMs < 60_000 && lastNotifiedPrayerRef.current !== notifId) {
+        lastNotifiedPrayerRef.current = notifId;
+        setPrayerAlertName(p.labelAr);
+        playPrayerAlertSound();
+        void sendNativeNotificationSafe(
+          "حان وقت الصلاة",
+          `حان الآن وقت صلاة ${p.labelAr} (${p.formattedTime})`
+        );
+        break;
+      }
+    }
+  }, [now, schedule.prayers, settings.islandSounds, settings.prayerSound]);
+
+  const handleTestPrayerAlert = () => {
+    setPrayerAlertName(schedule.nextPrayer.labelAr);
+    playPrayerAlertSound();
+    void sendNativeNotificationSafe(
+      "حان وقت الصلاة",
+      `حان الآن وقت صلاة ${schedule.nextPrayer.labelAr}`
+    );
+    setExpanded(false);
+  };
+
+  const handleDrinkCup = () => {
+    setCupsToday((prev) => {
+      const next = prev + 1;
+      localStorage.setItem(
+        WATER_KEY,
+        JSON.stringify({ date: getTodayKey(), cups: next })
+      );
+      return next;
+    });
+    setWaterAlertActive(false);
+    setNextWaterAt(Date.now() + settings.waterIntervalMin * 60 * 1000);
+  };
+
+  const handleResetCups = () => {
+    setCupsToday(0);
+    localStorage.setItem(WATER_KEY, JSON.stringify({ date: getTodayKey(), cups: 0 }));
+  };
+
+  const handleTestWaterAlert = () => {
+    setWaterAlertActive(true);
+    if (settings.islandSounds) playSoftChime();
+    setExpanded(false);
+  };
+
+  const nextWaterMs = Math.max(0, nextWaterAt - now.getTime());
+
+  const allTabs: Array<{ id: NotchTab; icon: React.ReactNode; label: string }> = [
+    { id: "prayer", icon: <Moon className="w-[15px] h-[15px]" strokeWidth={1.9} />, label: "الصلاة" },
+    {
+      id: "dhikr",
+      icon: (
+        <svg className="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="5" r="2" />
+          <circle cx="17.5" cy="8.5" r="2" />
+          <circle cx="17.5" cy="14.5" r="2" />
+          <circle cx="12" cy="18" r="2" />
+          <circle cx="6.5" cy="14.5" r="2" />
+          <circle cx="6.5" cy="8.5" r="2" />
+          <path d="M12 20v2.5" />
+        </svg>
+      ),
+      label: "الأذكار",
+    },
+    { id: "quran", icon: <BookOpen className="w-[15px] h-[15px]" strokeWidth={1.9} />, label: "القرآن" },
+    { id: "radio", icon: <Radio className="w-[15px] h-[15px]" strokeWidth={1.9} />, label: "إذاعة القرآن" },
+    { id: "water", icon: <Droplets className="w-[15px] h-[15px]" strokeWidth={1.9} />, label: "المياه" },
+    { id: "timer", icon: <Timer className="w-[15px] h-[15px]" strokeWidth={1.9} />, label: "المؤقت" },
+    { id: "clipboard", icon: <Paperclip className="w-[15px] h-[15px]" strokeWidth={1.9} />, label: "Clipboard" },
+    { id: "shelf", icon: <Folder className="w-[15px] h-[15px]" strokeWidth={1.9} />, label: "Shelf" },
+    { id: "system", icon: <BarChart3 className="w-[15px] h-[15px]" strokeWidth={2} />, label: "System" },
+  ];
+
+  const tabs = allTabs
+    .filter((t) => settings.enabledTabs.includes(t.id))
+    .sort((a, b) => {
+      const ia = settings.tabOrder.indexOf(a.id);
+      const ib = settings.tabOrder.indexOf(b.id);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+
+  // If user removes the currently active tab, jump to the first remaining tab
+  useEffect(() => {
+    if (tabs.length > 0 && !settings.enabledTabs.includes(activeTab)) {
+      setActiveTab(tabs[0].id);
+    }
+  }, [settings.enabledTabs, activeTab, tabs]);
+
+  // Style & size calculations from macOS Settings
+  const isNotchStyle = settings.style === "notch";
+  const shouldHideAuto =
+    settings.style === "auto" &&
+    !expanded &&
+    !waterAlertActive &&
+    pillMode !== "verse" &&
+    !settingsOpen;
+
+  const openWidthClass =
+    settings.sizeWhenOpen === "compact"
+      ? "w-[330px]"
+      : settings.sizeWhenOpen === "medium"
+      ? "w-[420px]"
+      : settings.sizeWhenOpen === "large"
+      ? "w-[540px]"
+      : "w-[396px]";
+
+  const outlineClass = settings.lightOutline
+    ? isNotchStyle
+      ? "apple-notch-outline-notch"
+      : "apple-notch-outline"
+    : "";
+
+  const glassClass = settings.glassBackground ? "apple-notch-glass" : "";
+  const earFill =
+    settings.glassBackground || settings.islandTheme === "liquid"
+      ? "rgba(255, 255, 255, 0.14)"
+      : settings.islandTheme === "light"
+      ? "#ffffff"
+      : settings.islandTheme === "midnight"
+      ? "#0b1633"
+      : "#000000";
+  const topOffset = isNotchStyle ? 0 : Math.max(8, settings.distanceFromTop + 8);
+
+  return (
+    <div
+      className={`w-full h-full flex flex-col items-center justify-start pt-0 select-none ${
+        inTauri ? "bg-transparent" : "apple-preview-bg"
+      }`}
+    >
+      {/* Persistent hidden audio element for Quran Radio */}
+      <audio ref={radioAudioRef} preload="none" />
+
+      {/* Dynamic Island / MacBook Notch */}
+      {settings.islandEnabled && !shouldHideAuto && (
+        <div
+          className="relative inline-flex items-start justify-center"
+          style={{
+            marginTop: topOffset,
+            transform: `scale(${settings.islandScale})`,
+            transformOrigin: "top center",
+            transition:
+              "margin-top 380ms cubic-bezier(0.32, 0.72, 0, 1), transform 380ms cubic-bezier(0.32, 0.72, 0, 1)",
+          }}
+        >
+          {/* Concave ears only in Notch mode */}
+          {isNotchStyle && (
+            <>
+              <svg
+                className="apple-notch-ear apple-notch-ear-left"
+                viewBox="0 0 20 20"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M20 0H0C11.0457 0 20 8.9543 20 20V0Z" fill={earFill} />
+              </svg>
+              <svg
+                className="apple-notch-ear apple-notch-ear-right"
+                viewBox="0 0 20 20"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M20 0H0C11.0457 0 20 8.9543 20 20V0Z" fill={earFill} />
+              </svg>
+            </>
+          )}
+
+          {/* Body — snappy Apple easing, fixed px radius (no 9999px hitch) */}
+          <div
+            data-island-theme={settings.islandTheme}
+            onMouseEnter={handlePointerEnter}
+            onMouseLeave={handlePointerLeave}
+            className={`apple-notch ${glassClass} ${outlineClass} relative overflow-hidden ${
+              expanded
+                ? `${openWidthClass} max-w-[94vw] max-h-[280px] ${
+                    isNotchStyle ? "rounded-b-[28px] rounded-t-none" : "rounded-[26px]"
+                  } px-4 pt-2 pb-4`
+                : `min-w-[300px] max-h-[38px] ${
+                    isNotchStyle ? "rounded-b-[16px] rounded-t-none" : "rounded-[19px]"
+                  } px-4 py-1.5 cursor-pointer`
+            }`}
+          >
+            {/* Collapsed Pill */}
+            {!expanded && (
+              <div
+                key="pill"
+                onClick={() => {
+                  cancelLeaveTimer();
+                  setExpanded(true);
+                }}
+                className="apple-content-enter flex items-center justify-center gap-3 text-[11.5px] whitespace-nowrap"
+              >
+                {brightnessHudVisible && settings.showBrightnessInIsland ? (
+                  <div className="flex items-center gap-2.5 w-full px-1" dir="ltr">
+                    <Sun className="w-3.5 h-3.5 text-white shrink-0" strokeWidth={2} />
+                    <div className="flex-1 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-white transition-all duration-150"
+                        style={{ width: `${brightnessLevel}%` }}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px] text-white tabular-nums w-8 text-right">
+                      {brightnessLevel}%
+                    </span>
+                  </div>
+                ) : volumeHudVisible && settings.showVolumeInIsland ? (
+                  <div className="flex items-center gap-2.5 w-full px-1" dir="ltr">
+                    <Volume2 className="w-3.5 h-3.5 text-white shrink-0" strokeWidth={2} />
+                    <div className="flex-1 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-white transition-all duration-150"
+                        style={{ width: `${volumeLevel}%` }}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px] text-white tabular-nums w-8 text-right">
+                      {volumeLevel}%
+                    </span>
+                  </div>
+                ) : copiedNotice && settings.showCopiedToast ? (
+                  <div className="flex items-center gap-2 text-[#30d158]">
+                    <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                    <span className="font-semibold text-white">
+                      {settings.language === "ar" ? "تم النسخ" : "Copied"}
+                    </span>
+                  </div>
+                ) : timerDoneAlert && settings.showNotifications ? (
+                  <div className="flex items-center gap-2 text-[#ff9f0a]">
+                    <Timer className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <span className="font-semibold text-white">انتهى المؤقت</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setTimerDoneAlert(false);
+                      }}
+                      className="flex items-center gap-1 rounded-full bg-[#ff9f0a] px-2 py-0.5 text-[10.5px] font-semibold text-black"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>تم</span>
+                    </button>
+                  </div>
+                ) : prayerAlertName && settings.showNotifications ? (
+                  <div className="flex items-center gap-2 text-[#f5d58c]">
+                    <Moon className="w-3.5 h-3.5" strokeWidth={2} />
+                    <span className="font-semibold text-white">
+                      حان الآن وقت صلاة {prayerAlertName}
+                    </span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPrayerAlertName(null);
+                      }}
+                      className="flex items-center gap-1 rounded-full bg-[#f5d58c] px-2 py-0.5 text-[10.5px] font-semibold text-black"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>تم</span>
+                    </button>
+                  </div>
+                ) : waterAlertActive && settings.showNotifications ? (
+                  <div className="flex items-center gap-2 text-[#0a84ff]">
+                    <Droplets className="w-3.5 h-3.5" strokeWidth={2} />
+                    <span className="font-semibold text-white">اشرب مياه</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDrinkCup();
+                      }}
+                      className="flex items-center gap-1 rounded-full bg-[#0a84ff] px-2 py-0.5 text-[10.5px] font-semibold text-white"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>تم</span>
+                    </button>
+                  </div>
+                ) : pillMode === "verse" && settings.showVerseInPill && settings.showNotifications ? (
+                  <div className="flex items-center gap-2 max-w-[340px] text-[#f5e6c8]">
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
+                    <span className="font-quran text-[13px] truncate">
+                      ﴿ {currentVerse.text} ﴾
+                    </span>
+                  </div>
+                ) : radioPlaying ? (
+                  /* Exact Apple Dynamic Island Now Playing pill when Radio is live */
+                  <div className="flex items-center justify-between gap-4 w-full px-0.5" dir="ltr">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-5 h-5 rounded-[6px] bg-gradient-to-br from-[#0f3d2e] to-[#0a1f18] border border-[#30d158]/30 flex items-center justify-center shrink-0">
+                        <Radio className="w-3 h-3 text-[#30d158]" strokeWidth={2} />
+                      </div>
+                      <span className="text-[11px] font-medium text-[#e5e5ea] truncate">
+                        {RADIO_STATIONS[radioStationIdx].shortName}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-[2.5px] h-3.5" aria-hidden="true">
+                        {[0, 0.16, 0.32, 0.18].map((delay, i) => (
+                          <span
+                            key={i}
+                            className="wave-bar"
+                            style={{
+                              width: 2.5,
+                              height: i === 1 || i === 2 ? 13 : 9,
+                              background: "#f5e6c8",
+                              animationDelay: `${delay}s`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <span className="w-2 h-2 rounded-full bg-[#ff9f0a]" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <Moon className="w-3.5 h-3.5 text-[#f5d58c]" strokeWidth={2} />
+                      <span className="text-white font-semibold">
+                        {schedule.nextPrayer.labelAr}
+                      </span>
+                      <span className="font-mono text-[#f5e6c8] tabular-nums">
+                        {formatCountdown(schedule.remainingMs).replace(/^0:/, "")}
+                      </span>
+                    </div>
+                    <span className="w-1 h-1 rounded-full bg-white/25" />
+                    <span className="font-mono text-[10.5px] text-[#8e8e93] tabular-nums" dir="ltr">
+                      <span className="text-[#c7c7cc]">CPU</span> {metrics.cpu}%{" "}
+                      <span className="text-white/25">•</span>{" "}
+                      <span className="text-[#c7c7cc]">RAM</span> {metrics.ram}%
+                    </span>
+                    {timerRemainingSec > 0 && (
+                      <>
+                        <span className="w-1 h-1 rounded-full bg-white/25" />
+                        <span
+                          className="flex items-center gap-1 font-mono text-[11px] font-semibold text-[#ff9f0a] tabular-nums"
+                          dir="ltr"
+                        >
+                          <Timer className="w-3 h-3" strokeWidth={2.2} />
+                          {formatTimerCompact(timerRemainingSec)}
+                          {timerRunning && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#ff9f0a] animate-pulse" />
+                          )}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Expanded Apple Notch */}
+            {expanded && (
+              <div key="expanded" className="apple-content-enter space-y-2.5">
+                {/* Top Icon Bar */}
+                <div className="flex items-center justify-between" dir="ltr">
+                  <div className="flex items-center gap-1">
+                    {tabs.map((tab) => {
+                      const isActive = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`apple-tab-btn ${
+                            isActive ? "apple-tab-btn-active" : ""
+                          }`}
+                          title={tab.label}
+                        >
+                          {tab.icon}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    onClick={() => setSettingsOpen(true)}
+                    className={`apple-tab-btn ${
+                      settingsOpen ? "apple-tab-btn-active" : ""
+                    }`}
+                    title="Dynamic Island Settings"
+                  >
+                    <Settings className="w-[15px] h-[15px]" strokeWidth={1.9} />
+                  </button>
+                </div>
+
+                {/* Inline Prayer Time Notification */}
+                <AnimatePresence>
+                  {prayerAlertName && settings.showNotifications && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      className="flex items-center justify-between rounded-[12px] bg-[#f5d58c]/15 border border-[#f5d58c]/35 px-3 py-1.5 text-[11.5px]"
+                    >
+                      <span className="text-white flex items-center gap-1.5">
+                        <Moon className="w-3.5 h-3.5 text-[#f5d58c]" />
+                        حان الآن وقت صلاة {prayerAlertName}
+                      </span>
+                      <button
+                        onClick={() => setPrayerAlertName(null)}
+                        className="rounded-full bg-[#f5d58c] text-black px-2.5 py-0.5 text-[10.5px] font-semibold"
+                      >
+                        تم
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Inline Water Alert */}
+                <AnimatePresence>
+                  {waterAlertActive && settings.showNotifications && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      className="flex items-center justify-between rounded-[12px] bg-[#0a84ff]/15 border border-[#0a84ff]/30 px-3 py-1.5 text-[11.5px]"
+                    >
+                      <span className="text-white flex items-center gap-1.5">
+                        <Droplets className="w-3.5 h-3.5 text-[#0a84ff]" />
+                        حان وقت شرب المياه
+                      </span>
+                      <button
+                        onClick={handleDrinkCup}
+                        className="rounded-full bg-[#0a84ff] text-white px-2.5 py-0.5 text-[10.5px] font-semibold"
+                      >
+                        شربت
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Active Panel */}
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={activeTab}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -3 }}
+                    transition={{ duration: 0.14 }}
+                  >
+                    {activeTab === "prayer" && (
+                      <PrayerTab schedule={schedule} city={city} />
+                    )}
+                    {activeTab === "dhikr" && <DhikrTab />}
+                    {activeTab === "clipboard" && (
+                      <ClipboardTab
+                        entries={clipboardEntries}
+                        onAdd={addClipboardText}
+                        onRemove={(id) =>
+                          setClipboardEntries((prev) => prev.filter((e) => e.id !== id))
+                        }
+                        onClear={() => setClipboardEntries([])}
+                      />
+                    )}
+                    {activeTab === "shelf" && (
+                      <ShelfTab
+                        files={shelfFiles}
+                        onAddFiles={addShelfFiles}
+                        onRemoveFile={(id) =>
+                          setShelfFiles((prev) => prev.filter((f) => f.id !== id))
+                        }
+                        onClear={() => setShelfFiles([])}
+                      />
+                    )}
+                    {activeTab === "system" && (
+                      <SystemTab metrics={metrics} history={history} />
+                    )}
+                    {activeTab === "quran" && (
+                      <QuranTab
+                        verse={currentVerse}
+                        index={verseIndex}
+                        total={QURAN_VERSES.length}
+                        intervalMin={settings.verseIntervalMin}
+                        onPrev={() =>
+                          setVerseIndex((i) => (i - 1 + QURAN_VERSES.length) % QURAN_VERSES.length)
+                        }
+                        onNext={() => setVerseIndex((i) => (i + 1) % QURAN_VERSES.length)}
+                      />
+                    )}
+                    {activeTab === "radio" && (
+                      <RadioTab
+                        stationIdx={radioStationIdx}
+                        playing={radioPlaying}
+                        loading={radioLoading}
+                        error={radioError}
+                        volume={radioVolume}
+                        onTogglePlay={toggleRadioPlay}
+                        onSwitchStation={switchRadioStation}
+                        onVolumeChange={setRadioVolume}
+                      />
+                    )}
+                    {activeTab === "water" && (
+                      <WaterTab
+                        cupsToday={cupsToday}
+                        goalCups={settings.waterGoalCups}
+                        nextReminderMs={nextWaterMs}
+                        intervalMin={settings.waterIntervalMin}
+                        onDrinkCup={handleDrinkCup}
+                        onResetCups={handleResetCups}
+                        onTestReminder={handleTestWaterAlert}
+                      />
+                    )}
+                    {activeTab === "timer" && (
+                      <TimerTab
+                        totalSeconds={timerTotalSec}
+                        remainingSeconds={timerRemainingSec}
+                        running={timerRunning}
+                        pomodoroPhase={pomodoroPhase}
+                        onStart={startTimer}
+                        onTogglePause={() => setTimerRunning((r) => !r)}
+                        onStop={stopTimer}
+                        onAdjust={adjustTimer}
+                      />
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* One-time First-Launch Sadaqah Jariyah Welcome Card */}
+      <AnimatePresence>
+        {showWelcome && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            <WelcomeModal onDismiss={dismissWelcome} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* macOS Dynamic Island Settings Window (Overlay) */}
+      <AnimatePresence>
+        {settingsOpen && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-[2px]"
+            onClick={closeSettings}
+          >
+            <div onClick={(e) => e.stopPropagation()}>
+              <SettingsModal
+                settings={settings}
+                onChange={updateSettings}
+                onClose={closeSettings}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Browser Preview Quick Controls */}
+      {!inTauri && (
+        <div className="mt-auto mb-6 flex items-center gap-2 flex-wrap justify-center px-4">
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="rounded-full bg-[#0a84ff] hover:bg-[#3395ff] px-3.5 py-1 text-[11px] font-semibold text-white shadow"
+          >
+            فتح إعدادات Dynamic Island
+          </button>
+          <button
+            onClick={() => setActiveTab("prayer")}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-white/15 px-3 py-1 text-[11px] text-white backdrop-blur"
+          >
+            تاب الصلاة
+          </button>
+          <button
+            onClick={() => setActiveTab("system")}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-white/15 px-3 py-1 text-[11px] text-white backdrop-blur"
+          >
+            تاب System
+          </button>
+          <button
+            onClick={() => {
+              setExpanded(false);
+              triggerBrightnessHud(brightnessLevel >= 100 ? 25 : brightnessLevel + 15);
+            }}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-white/15 px-3 py-1 text-[11px] text-white backdrop-blur"
+          >
+            تجربة شريط الإضاءة
+          </button>
+          <button
+            onClick={() => {
+              setExpanded(false);
+              triggerVolumeHud(volumeLevel >= 100 ? 30 : volumeLevel + 15);
+            }}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-white/15 px-3 py-1 text-[11px] text-white backdrop-blur"
+          >
+            تجربة شريط الصوت
+          </button>
+          <button
+            onClick={() => {
+              setExpanded(false);
+              triggerCopiedNotice();
+            }}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-[#30d158]/40 px-3 py-1 text-[11px] text-[#7ef09b] backdrop-blur"
+          >
+            تجربة «تم النسخ»
+          </button>
+          <button
+            onClick={() => {
+              setExpanded(false);
+              setVerseIndex((i) => (i + 1) % QURAN_VERSES.length);
+              setPillMode("verse");
+              if (settings.islandSounds) playSoftChime();
+              setTimeout(() => setPillMode("status"), 15000);
+            }}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-[#f5d58c]/40 px-3 py-1 text-[11px] text-[#f5e6c8] backdrop-blur"
+          >
+            تجربة تنبيه الآية
+          </button>
+          <button
+            onClick={handleTestPrayerAlert}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-[#f5d58c]/40 px-3 py-1 text-[11px] text-[#f5e6c8] backdrop-blur"
+          >
+            تجربة تنبيه الصلاة
+          </button>
+          <button
+            onClick={() => {
+              cancelLeaveTimer();
+              setExpanded((v) => !v);
+            }}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-white/15 px-3 py-1 text-[11px] text-white backdrop-blur"
+          >
+            {expanded ? "تصغير" : "توسيع"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

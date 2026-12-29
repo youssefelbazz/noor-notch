@@ -1,0 +1,319 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "IBM Plex Sans Arabic", "Cairo", system-ui, sans-serif;
+    color: #ffffff;
+  }
+}
+
+/* ===========================
+   3 Dynamic Island Themes (Apple Ultra-Dark, Midnight, Light)
+   =========================== */
+.apple-notch {
+  background: #000000;
+  color: #ffffff;
+  --i-card-bg: #08080a;
+  --i-card-hover: #121215;
+  --i-card-border: rgba(255, 255, 255, 0.06);
+  --i-tab-active: #1a1a1d;
+  --i-text: #ffffff;
+  --i-muted: #78787d;
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.92);
+  border-top: none;
+  will-change: width, max-height, border-radius, padding;
+  transition:
+    width 260ms cubic-bezier(0.25, 0.9, 0.3, 1),
+    max-height 260ms cubic-bezier(0.25, 0.9, 0.3, 1),
+    border-radius 240ms cubic-bezier(0.25, 0.9, 0.3, 1),
+    padding 240ms cubic-bezier(0.25, 0.9, 0.3, 1),
+    background 220ms ease,
+    box-shadow 220ms ease;
+}
+
+/* Liquid Glass: iOS/macOS Tahoe refractive translucent glass */
+.apple-notch[data-island-theme="liquid"] {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.06) 38%, rgba(255, 255, 255, 0.03) 68%, rgba(255, 255, 255, 0.14) 100%),
+    rgba(22, 24, 30, 0.34);
+  backdrop-filter: blur(34px) saturate(195%);
+  -webkit-backdrop-filter: blur(34px) saturate(195%);
+  --i-card-bg: rgba(255, 255, 255, 0.11);
+  --i-card-hover: rgba(255, 255, 255, 0.18);
+  --i-card-border: rgba(255, 255, 255, 0.22);
+  --i-tab-active: rgba(255, 255, 255, 0.22);
+  --i-text: #ffffff;
+  --i-muted: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 22px 56px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.18),
+    inset 1px 0 0 rgba(255, 255, 255, 0.22),
+    inset -1px 0 0 rgba(255, 255, 255, 0.22);
+}
+.apple-notch[data-island-theme="liquid"] .apple-tab-btn-active {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+/* Midnight: navy blue, solid accent */
+.apple-notch[data-island-theme="midnight"] {
+  background: linear-gradient(180deg, #0b1633 0%, #070e22 100%);
+  --i-card-bg: #132247;
+  --i-card-hover: #1a2d5c;
+  --i-card-border: rgba(94, 162, 255, 0.18);
+  --i-tab-active: #0a84ff;
+  box-shadow:
+    0 20px 52px rgba(2, 6, 20, 0.82),
+    inset 0 0 0 1px rgba(94, 162, 255, 0.22);
+}
+
+/* Light: crisp white background & dark text */
+.apple-notch[data-island-theme="light"] {
+  background: #ffffff;
+  color: #111113;
+  --i-card-bg: #f2f2f7;
+  --i-card-hover: #e5e5ea;
+  --i-card-border: rgba(0, 0, 0, 0.07);
+  --i-tab-active: #e5e5ea;
+  --i-text: #111113;
+  --i-muted: #6e6e73;
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.22),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+.apple-notch[data-island-theme="light"] .text-white,
+.apple-notch[data-island-theme="light"] .text-\[\#e5e5ea\],
+.apple-notch[data-island-theme="light"] .text-\[\#c7c7cc\] {
+  color: #111113 !important;
+}
+.apple-notch[data-island-theme="light"] .text-\[\#8e8e93\] {
+  color: #6e6e73 !important;
+}
+.apple-notch[data-island-theme="light"] .text-\[\#f5e6c8\],
+.apple-notch[data-island-theme="light"] .text-\[\#f5d58c\] {
+  color: #0a84ff !important;
+}
+.apple-notch[data-island-theme="light"] .apple-tab-btn-active {
+  color: #111113;
+}
+.apple-notch[data-island-theme="light"] .bg-white\/20,
+.apple-notch[data-island-theme="light"] .bg-white\/15 {
+  background-color: rgba(0, 0, 0, 0.14) !important;
+}
+.apple-notch[data-island-theme="light"] .bg-white {
+  background-color: #111113 !important;
+  color: #ffffff !important;
+}
+.apple-notch[data-island-theme="light"] .bg-\[\#232326\],
+.apple-notch[data-island-theme="light"] .bg-\[\#1c1c1e\] {
+  background-color: #e5e5ea !important;
+  color: #111113 !important;
+}
+.apple-notch[data-island-theme="light"] .bg-\[\#232326\]:hover,
+.apple-notch[data-island-theme="light"] .bg-\[\#1c1c1e\]:hover {
+  background-color: #d8d8df !important;
+}
+
+@keyframes appleFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.apple-content-enter {
+  animation: appleFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.apple-notch-glass {
+  background: rgba(16, 16, 20, 0.56) !important;
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+}
+
+.apple-notch-outline {
+  box-shadow:
+    0 20px 55px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28) !important;
+}
+
+.apple-notch-outline-notch {
+  box-shadow:
+    0 20px 55px rgba(0, 0, 0, 0.72),
+    inset 1px 0 0 rgba(255, 255, 255, 0.26),
+    inset -1px 0 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.26) !important;
+}
+
+/* Signature MacBook concave top-outer ears */
+.apple-notch-ear {
+  position: absolute;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+  z-index: 20;
+}
+.apple-notch-ear-left {
+  left: -19.5px;
+}
+.apple-notch-ear-right {
+  right: -19.5px;
+  transform: scaleX(-1);
+}
+
+/* Elevated dark card inside pure black notch */
+.apple-card {
+  background: var(--i-card-bg, #141416);
+  border: 1px solid var(--i-card-border, transparent);
+  border-radius: 16px;
+}
+.apple-card-hover {
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.apple-card-hover:hover {
+  background: var(--i-card-hover, #1c1c1f);
+}
+
+.apple-tab-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--i-muted, #8e8e93);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.apple-tab-btn:hover {
+  color: var(--i-text, #e5e5ea);
+}
+.apple-tab-btn-active {
+  background: var(--i-tab-active, #232326);
+  color: #ffffff;
+}
+
+/* macOS System Settings Window styling (exact match to screenshots) */
+.macos-settings-window {
+  background: #1e2022;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  box-shadow:
+    0 30px 80px rgba(0, 0, 0, 0.72),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+}
+
+.macos-settings-group {
+  background: #26282b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+
+.macos-settings-row {
+  padding: 11px 14px;
+}
+.macos-settings-row + .macos-settings-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* macOS Slider */
+input[type="range"].macos-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].macos-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #e5e5ea;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+}
+
+/* macOS Select */
+.macos-select {
+  background: transparent;
+  color: #e5e5ea;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding-right: 4px;
+}
+.macos-select:focus {
+  outline: none;
+}
+.macos-select option {
+  background: #26282b;
+  color: #f5f5f7;
+}
+
+/* Subtle macOS-style warm wallpaper backdrop ONLY in browser preview mode */
+.apple-preview-bg {
+  background:
+    radial-gradient(65% 85% at 15% 85%, #8f144c 0%, rgba(143, 20, 76, 0) 60%),
+    radial-gradient(55% 75% at 88% 30%, #9a4a24 0%, rgba(154, 74, 36, 0) 58%),
+    linear-gradient(135deg, #2b0f26 0%, #4b1d2f 42%, #3a1f1b 100%);
+}
+
+/* Animated equalizer-like wave bars */
+@keyframes wavePulse {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.7; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+.wave-bar {
+  width: 3px;
+  border-radius: 999px;
+  background: #f5e6c8;
+  transform-origin: center;
+  animation: wavePulse 1.2s ease-in-out infinite;
+}
+
+/* Hide ugly native white Windows number spinners */
+input[type="number"].no-native-spin::-webkit-inner-spin-button,
+input[type="number"].no-native-spin::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"].no-native-spin {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
