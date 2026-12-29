@@ -129,11 +129,11 @@ export async function startWindowDragSafe(): Promise<void> {
   }
 }
 
-export async function getWindowPositionSafe(): Promise<{ x: number; y: number } | null> {
+export async function getWindowCenterSafe(): Promise<{ x: number; y: number } | null> {
   if (!isTauriEnv()) return null;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const pos = await invoke<[number, number] | null>("get_window_position");
+    const pos = await invoke<[number, number] | null>("get_window_center");
     if (!pos) return null;
     return { x: pos[0], y: pos[1] };
   } catch {

@@ -28,7 +28,7 @@ import {
 import { computePrayerSchedule, formatCountdown } from "./utils/prayer";
 import {
   fetchSystemMetrics,
-  getWindowPositionSafe,
+  getWindowCenterSafe,
   isTauriEnv,
   playSoftChime,
   readClipboardSafe,
@@ -66,6 +66,10 @@ function loadSettings(): AppSettings {
     }
     if (!["raindrop", "silent"].includes(merged.prayerSound)) {
       merged.prayerSound = "raindrop";
+    }
+    // Clear any stale v1.0.3 top-left saved position so center-anchor stays accurate
+    if (merged.notchPos && merged.notchPos.y > 40 && merged.style === "notch") {
+      merged.notchPos = null;
     }
     return merged;
   } catch {
@@ -345,24 +349,31 @@ export default function App() {
     }
   };
 
+  const lastResizeAtRef = useRef<number>(0);
+  const wasModalRef = useRef<boolean>(false);
+
   const hasActivePillAlert =
     (Boolean(prayerAlertName) || waterAlertActive || timerDoneAlert) &&
     settings.showNotifications;
 
   const handlePointerEnter = () => {
     cancelLeaveTimer();
+    if (Date.now() - lastResizeAtRef.current < 240) return;
     // Keep the collapsed bar steady while an actionable alert ("تم") is showing
     if (settings.openOnHover && !settingsOpen && !hasActivePillAlert) {
+      lastResizeAtRef.current = Date.now();
       setExpanded(true);
     }
   };
 
   const handlePointerLeave = () => {
     if (!settings.openOnHover || settings.pinnedOpen || settingsOpen) return;
+    if (Date.now() - lastResizeAtRef.current < 260) return;
     cancelLeaveTimer();
     leaveTimerRef.current = window.setTimeout(() => {
+      lastResizeAtRef.current = Date.now();
       setExpanded(false);
-    }, 220);
+    }, 260);
   };
 
   useEffect(() => () => cancelLeaveTimer(), []);
@@ -470,13 +481,15 @@ export default function App() {
   const handleNotchDragMouseDown = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("button, input, select, a")) return;
     if (inTauri) {
+      if (settingsOpen || showWelcome) return;
       cancelLeaveTimer();
       void startWindowDragSafe();
-      // Save the new OS window position shortly after drag finishes
+      // Save the new OS window HORIZONTAL CENTER + top Y shortly after drag finishes
       const savePos = async () => {
         window.removeEventListener("mouseup", savePos);
         setTimeout(async () => {
-          const pos = await getWindowPositionSafe();
+          if (settingsOpen || showWelcome) return;
+          const pos = await getWindowCenterSafe();
           if (pos) updateSettings({ notchPos: pos });
         }, 120);
       };
@@ -526,23 +539,34 @@ export default function App() {
 
   useEffect(() => {
     if (showWelcome) {
+      wasModalRef.current = true;
       void setWindowModeSafe("welcome");
       return;
     }
     if (settingsOpen) {
+      wasModalRef.current = true;
       void setWindowModeSafe("modal");
       return;
     }
+
+    lastResizeAtRef.current = Date.now();
+    // Always snap IMMEDIATELY (0ms) back to the notch's top position after closing Settings/Welcome
+    if (wasModalRef.current) {
+      wasModalRef.current = false;
+      void setWindowModeSafe(expanded ? "expanded" : "collapsed", settings.notchPos);
+      return;
+    }
+
     if (expanded) {
       void setWindowModeSafe("expanded", settings.notchPos);
       return;
     }
-    // Wait for CSS collapse animation to finish smoothly before shrinking the OS window
     const t = window.setTimeout(() => {
+      lastResizeAtRef.current = Date.now();
       void setWindowModeSafe("collapsed", settings.notchPos);
-    }, 260);
+    }, 180);
     return () => window.clearTimeout(t);
-  }, [expanded, settingsOpen, showWelcome]);
+  }, [expanded, settingsOpen, showWelcome, settings.notchPos]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -597,6 +621,7 @@ export default function App() {
 
   const closeSettings = () => {
     cancelLeaveTimer();
+    lastResizeAtRef.current = Date.now();
     setSettingsOpen(false);
     setExpanded(false);
   };

@@ -101,35 +101,42 @@ fn set_window_mode(
     custom_y: Option<f64>,
 ) {
     if let Some(window) = app.get_webview_window("main") {
-        match mode.as_str() {
-            "modal" => center_window_middle(&window, 560.0, 640.0),
-            "welcome" => center_window_middle(&window, 440.0, 440.0),
-            "expanded" => {
-                if let (Some(cx), Some(cy)) = (custom_x, custom_y) {
-                    let _ = window.set_size(LogicalSize::new(620.0, 340.0));
-                    let _ = window.set_position(LogicalPosition::new(cx, cy));
-                } else {
-                    center_window_top(&window, 620.0, 340.0);
-                }
+        let target = match mode.as_str() {
+            "modal" => {
+                center_window_middle(&window, 560.0, 640.0);
+                return;
             }
-            _ => {
-                if let (Some(cx), Some(cy)) = (custom_x, custom_y) {
-                    let _ = window.set_size(LogicalSize::new(420.0, 96.0));
-                    let _ = window.set_position(LogicalPosition::new(cx, cy));
-                } else {
-                    center_window_top(&window, 420.0, 96.0);
-                }
+            "welcome" => {
+                center_window_middle(&window, 440.0, 440.0);
+                return;
             }
+            "expanded" => (620.0_f64, 340.0_f64),
+            _ => (420.0_f64, 88.0_f64),
+        };
+
+        let (w, h) = target;
+        let _ = window.set_size(LogicalSize::new(w, h));
+
+        if let (Some(cx), Some(cy)) = (custom_x, custom_y) {
+            // cx is saved as the HORIZONTAL CENTER so collapsing/expanding never jumps sideways!
+            let x = (cx - w / 2.0).max(0.0);
+            let y = cy.max(0.0);
+            let _ = window.set_position(LogicalPosition::new(x, y));
+        } else {
+            center_window_top(&window, w, h);
         }
     }
 }
 
 #[tauri::command]
-fn get_window_position(app: tauri::AppHandle) -> Option<(f64, f64)> {
+fn get_window_center(app: tauri::AppHandle) -> Option<(f64, f64)> {
     let window = app.get_webview_window("main")?;
     let scale = window.current_monitor().ok()??.scale_factor();
     let pos = window.outer_position().ok()?;
-    Some((pos.x as f64 / scale, pos.y as f64 / scale))
+    let size = window.outer_size().ok()?;
+    let center_x = (pos.x as f64 + size.width as f64 / 2.0) / scale;
+    let top_y = (pos.y as f64) / scale;
+    Some((center_x, top_y))
 }
 
 #[tauri::command]
@@ -268,7 +275,7 @@ pub fn run() {
             get_system_metrics,
             set_notch_expanded,
             set_window_mode,
-            get_window_position,
+            get_window_center,
             open_external_url,
             register_toggle_shortcut
         ])
