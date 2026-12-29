@@ -21,9 +21,10 @@ import {
 import { CITIES, detectCityIdFromTimezone, searchCitiesOnline } from "../data/cities";
 import {
   checkForUpdatesSafe,
+  isTauriEnv,
   openExternalUrlSafe,
-  playSoftAdhan,
   playSoftChime,
+  startWindowDragSafe,
 } from "../utils/tauriBridge";
 import {
   ALL_TABS,
@@ -177,6 +178,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [searchingCity, setSearchingCity] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const dragStartRef = useRef<{ mx: number; my: number; ox: number; oy: number } | null>(null);
+
+  const handleTitleMouseDown = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    if (isTauriEnv()) {
+      void startWindowDragSafe();
+      return;
+    }
+    dragStartRef.current = {
+      mx: e.clientX,
+      my: e.clientY,
+      ox: dragOffset.x,
+      oy: dragOffset.y,
+    };
+    const onMove = (ev: MouseEvent) => {
+      if (!dragStartRef.current) return;
+      setDragOffset({
+        x: dragStartRef.current.ox + (ev.clientX - dragStartRef.current.mx),
+        y: dragStartRef.current.oy + (ev.clientY - dragStartRef.current.my),
+      });
+    };
+    const onUp = () => {
+      dragStartRef.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   const handleCheckUpdate = async () => {
     setUpdating(true);
@@ -184,7 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = await checkForUpdatesSafe();
     if (!res.available) {
       setUpdateStatus(
-        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.2) ✓" : "You're on the latest version (v1.0.2) ✓"
+        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.3) ✓" : "You're on the latest version (v1.0.3) ✓"
       );
       setUpdating(false);
       return;
@@ -476,10 +507,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       className={`macos-settings-window w-[520px] max-w-[94vw] max-h-[80vh] flex flex-col overflow-hidden ${
         isRtl ? "text-right" : "text-left"
       }`}
+      style={
+        !isTauriEnv()
+          ? { transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)` }
+          : undefined
+      }
       dir={isRtl ? "rtl" : "ltr"}
     >
-      {/* macOS Window Titlebar */}
-      <div className="flex items-center justify-between px-4 py-3 shrink-0 border-b border-white/[0.06]">
+      {/* Draggable macOS Window Titlebar */}
+      <div
+        onMouseDown={handleTitleMouseDown}
+        className="flex items-center justify-between px-4 py-3 shrink-0 border-b border-white/[0.06] cursor-grab active:cursor-grabbing select-none"
+      >
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-[#8e8e93]">
             <button
@@ -1115,11 +1154,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={(v) => {
                 onChange({ prayerSound: v });
                 if (v === "raindrop") playSoftChime();
-                else if (v === "adhan") playSoftAdhan();
               }}
               options={[
                 { value: "raindrop", label: t.soundRaindrop },
-                { value: "adhan", label: t.soundAdhan },
                 { value: "silent", label: t.soundSilent },
               ]}
             />
@@ -1141,8 +1178,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               description={
                 updateStatus ||
                 (isRtl
-                  ? "الإصدار الحالي v1.0.2 — تحديث تلقائي من GitHub"
-                  : "Current version v1.0.2 — auto-update via GitHub")
+                  ? "الإصدار الحالي v1.0.3 — تحديث تلقائي من GitHub"
+                  : "Current version v1.0.3 — auto-update via GitHub")
               }
             />
             <button

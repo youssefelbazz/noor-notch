@@ -207,7 +207,15 @@
   color: #ffffff;
 }
 
-/* Remove heavy outer drop-shadows inside Tauri transparent WebView2 so no dark box/bar ever clips */
+/* Inside Tauri WebView2: disable heavy multi-property geometry transitions that glitch during native Win32 resize */
+.in-tauri .apple-notch {
+  transition: opacity 150ms ease, background 180ms ease !important;
+  backface-visibility: hidden;
+  transform: translateZ(0);
+}
+.in-tauri .apple-content-enter {
+  animation: appleFadeIn 150ms ease-out both;
+}
 .in-tauri .apple-notch,
 .in-tauri .apple-notch[data-island-theme="liquid"],
 .in-tauri .apple-notch[data-island-theme="midnight"],

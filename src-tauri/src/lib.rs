@@ -94,21 +94,48 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_window_mode(app: tauri::AppHandle, mode: String) {
+fn set_window_mode(
+    app: tauri::AppHandle,
+    mode: String,
+    custom_x: Option<f64>,
+    custom_y: Option<f64>,
+) {
     if let Some(window) = app.get_webview_window("main") {
         match mode.as_str() {
             "modal" => center_window_middle(&window, 560.0, 640.0),
             "welcome" => center_window_middle(&window, 440.0, 440.0),
-            "expanded" => center_window_top(&window, 620.0, 340.0),
-            _ => center_window_top(&window, 420.0, 96.0),
+            "expanded" => {
+                if let (Some(cx), Some(cy)) = (custom_x, custom_y) {
+                    let _ = window.set_size(LogicalSize::new(620.0, 340.0));
+                    let _ = window.set_position(LogicalPosition::new(cx, cy));
+                } else {
+                    center_window_top(&window, 620.0, 340.0);
+                }
+            }
+            _ => {
+                if let (Some(cx), Some(cy)) = (custom_x, custom_y) {
+                    let _ = window.set_size(LogicalSize::new(420.0, 96.0));
+                    let _ = window.set_position(LogicalPosition::new(cx, cy));
+                } else {
+                    center_window_top(&window, 420.0, 96.0);
+                }
+            }
         }
     }
 }
 
 #[tauri::command]
+fn get_window_position(app: tauri::AppHandle) -> Option<(f64, f64)> {
+    let window = app.get_webview_window("main")?;
+    let scale = window.current_monitor().ok()??.scale_factor();
+    let pos = window.outer_position().ok()?;
+    Some((pos.x as f64 / scale, pos.y as f64 / scale))
+}
+
+#[tauri::command]
 fn set_notch_expanded(app: tauri::AppHandle, expanded: bool) {
     let mode = if expanded { "expanded" } else { "collapsed" }.to_string();
-    set_window_mode(app, mode);
+    set_window_mode(app, mode, None, None);
 }
 
 #[tauri::command]
@@ -241,6 +268,7 @@ pub fn run() {
             get_system_metrics,
             set_notch_expanded,
             set_window_mode,
+            get_window_position,
             open_external_url,
             register_toggle_shortcut
         ])

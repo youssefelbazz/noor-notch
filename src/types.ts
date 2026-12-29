@@ -8,7 +8,7 @@ export type NotchTab =
   | "clipboard"
   | "shelf"
   | "system";
-export type PrayerSound = "raindrop" | "adhan" | "silent";
+export type PrayerSound = "raindrop" | "silent";
 
 export interface ShelfFile {
   id: string;
@@ -93,6 +93,7 @@ export interface AppSettings {
   openOnHover: boolean;
   distanceFromTop: number; // 0..48 px
   islandScale: number; // 0.85..1.2
+  notchPos: { x: number; y: number } | null;
   lightOutline: boolean;
   glassBackground: boolean;
   showNotifications: boolean;
@@ -126,6 +127,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   openOnHover: true,
   distanceFromTop: 0,
   islandScale: 1,
+  notchPos: null,
   lightOutline: false,
   glassBackground: false,
   showNotifications: true,

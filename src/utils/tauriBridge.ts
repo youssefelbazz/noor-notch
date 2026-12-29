@@ -102,13 +102,42 @@ export async function openExternalUrlSafe(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-export async function setWindowModeSafe(mode: WindowMode): Promise<void> {
+export async function setWindowModeSafe(
+  mode: WindowMode,
+  customPos?: { x: number; y: number } | null
+): Promise<void> {
   if (!isTauriEnv()) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("set_window_mode", { mode });
+    await invoke("set_window_mode", {
+      mode,
+      customX: customPos ? customPos.x : null,
+      customY: customPos ? customPos.y : null,
+    });
   } catch {
     // ignore in browser preview
+  }
+}
+
+export async function startWindowDragSafe(): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().startDragging();
+  } catch {
+    // ignore
+  }
+}
+
+export async function getWindowPositionSafe(): Promise<{ x: number; y: number } | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const pos = await invoke<[number, number] | null>("get_window_position");
+    if (!pos) return null;
+    return { x: pos[0], y: pos[1] };
+  } catch {
+    return null;
   }
 }
 

@@ -6,6 +6,7 @@ import {
   Check,
   Droplets,
   Folder,
+  GripHorizontal,
   Moon,
   Paperclip,
   Radio,
@@ -27,14 +28,15 @@ import {
 import { computePrayerSchedule, formatCountdown } from "./utils/prayer";
 import {
   fetchSystemMetrics,
+  getWindowPositionSafe,
   isTauriEnv,
-  playSoftAdhan,
   playSoftChime,
   readClipboardSafe,
   registerGlobalShortcutSafe,
   sendNativeNotificationSafe,
   setAutoStartSafe,
   setWindowModeSafe,
+  startWindowDragSafe,
 } from "./utils/tauriBridge";
 import { PrayerTab } from "./components/PrayerTab";
 import { DhikrTab } from "./components/DhikrTab";
@@ -61,6 +63,9 @@ function loadSettings(): AppSettings {
     const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } as AppSettings;
     if (!["apple", "liquid", "midnight", "light"].includes(merged.islandTheme)) {
       merged.islandTheme = DEFAULT_SETTINGS.islandTheme;
+    }
+    if (!["raindrop", "silent"].includes(merged.prayerSound)) {
+      merged.prayerSound = "raindrop";
     }
     return merged;
   } catch {
@@ -457,6 +462,68 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [settings.toggleShortcut, settingsOpen, inTauri]);
 
+  const dragStartRef = useRef<{ mx: number; my: number; ox: number; oy: number } | null>(null);
+  const [webPos, setWebPos] = useState<{ x: number; y: number }>(
+    () => settings.notchPos ?? { x: 0, y: 0 }
+  );
+
+  const handleNotchDragMouseDown = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button, input, select, a")) return;
+    if (inTauri) {
+      cancelLeaveTimer();
+      void startWindowDragSafe();
+      // Save the new OS window position shortly after drag finishes
+      const savePos = async () => {
+        window.removeEventListener("mouseup", savePos);
+        setTimeout(async () => {
+          const pos = await getWindowPositionSafe();
+          if (pos) updateSettings({ notchPos: pos });
+        }, 120);
+      };
+      window.addEventListener("mouseup", savePos);
+      return;
+    }
+
+    // Smooth free dragging in browser preview
+    dragStartRef.current = {
+      mx: e.clientX,
+      my: e.clientY,
+      ox: webPos.x,
+      oy: webPos.y,
+    };
+    const onMove = (ev: MouseEvent) => {
+      if (!dragStartRef.current) return;
+      const next = {
+        x: dragStartRef.current.ox + (ev.clientX - dragStartRef.current.mx),
+        y: Math.max(0, dragStartRef.current.oy + (ev.clientY - dragStartRef.current.my)),
+      };
+      setWebPos(next);
+    };
+    const onUp = () => {
+      dragStartRef.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      setWebPos((curr) => {
+        updateSettings({ notchPos: curr });
+        return curr;
+      });
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  // Close Settings automatically when clicking anywhere outside (Tauri blur event)
+  useEffect(() => {
+    if (!settingsOpen || !inTauri) return;
+    const openedAt = Date.now();
+    const onBlur = () => {
+      if (Date.now() - openedAt < 450) return;
+      closeSettings();
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [settingsOpen, inTauri]);
+
   useEffect(() => {
     if (showWelcome) {
       void setWindowModeSafe("welcome");
@@ -467,13 +534,13 @@ export default function App() {
       return;
     }
     if (expanded) {
-      void setWindowModeSafe("expanded");
+      void setWindowModeSafe("expanded", settings.notchPos);
       return;
     }
-    // Wait for the CSS collapse animation (260ms) to finish smoothly before shrinking the OS window
+    // Wait for CSS collapse animation to finish smoothly before shrinking the OS window
     const t = window.setTimeout(() => {
-      void setWindowModeSafe("collapsed");
-    }, 290);
+      void setWindowModeSafe("collapsed", settings.notchPos);
+    }, 260);
     return () => window.clearTimeout(t);
   }, [expanded, settingsOpen, showWelcome]);
 
@@ -536,8 +603,7 @@ export default function App() {
 
   const playPrayerAlertSound = () => {
     if (!settings.islandSounds || settings.prayerSound === "silent") return;
-    if (settings.prayerSound === "adhan") playSoftAdhan();
-    else playSoftChime();
+    playSoftChime();
   };
 
   // Detect when an obligatory prayer time arrives and notify once
@@ -688,11 +754,15 @@ export default function App() {
         <div
           className="relative inline-flex items-start justify-center"
           style={{
-            marginTop: topOffset,
-            transform: `scale(${settings.islandScale})`,
+            marginTop: inTauri ? 0 : topOffset,
+            transform: inTauri
+              ? `scale(${settings.islandScale}) translateZ(0)`
+              : `translate(${webPos.x}px, ${webPos.y}px) scale(${settings.islandScale})`,
             transformOrigin: "top center",
-            transition:
-              "margin-top 380ms cubic-bezier(0.32, 0.72, 0, 1), transform 380ms cubic-bezier(0.32, 0.72, 0, 1)",
+            backfaceVisibility: "hidden",
+            transition: inTauri
+              ? "transform 220ms ease"
+              : "margin-top 260ms cubic-bezier(0.25, 0.9, 0.3, 1)",
           }}
         >
           {/* Concave ears only in Notch mode */}
@@ -717,11 +787,12 @@ export default function App() {
             </>
           )}
 
-          {/* Body — snappy Apple easing, fixed px radius (no 9999px hitch) */}
+          {/* Body — drag from empty area or grip handle, crisp GPU-backed animation */}
           <div
             data-island-theme={settings.islandTheme}
             onMouseEnter={handlePointerEnter}
             onMouseLeave={handlePointerLeave}
+            onMouseDown={handleNotchDragMouseDown}
             className={`apple-notch ${glassClass} ${outlineClass} relative overflow-hidden ${
               expanded
                 ? `${openWidthClass} max-w-[94vw] max-h-[280px] ${
@@ -919,15 +990,23 @@ export default function App() {
                     })}
                   </div>
 
-                  <button
-                    onClick={() => setSettingsOpen(true)}
-                    className={`apple-tab-btn ${
-                      settingsOpen ? "apple-tab-btn-active" : ""
-                    }`}
-                    title="Dynamic Island Settings"
-                  >
-                    <Settings className="w-[15px] h-[15px]" strokeWidth={1.9} />
-                  </button>
+                  <div className="flex items-center gap-0.5">
+                    <span
+                      className="apple-tab-btn cursor-grab active:cursor-grabbing opacity-60 hover:opacity-100"
+                      title={settings.language === "ar" ? "اسحب لتحريك النوتش" : "Drag to move notch"}
+                    >
+                      <GripHorizontal className="w-[14px] h-[14px]" />
+                    </span>
+                    <button
+                      onClick={() => setSettingsOpen(true)}
+                      className={`apple-tab-btn ${
+                        settingsOpen ? "apple-tab-btn-active" : ""
+                      }`}
+                      title="Dynamic Island Settings"
+                    >
+                      <Settings className="w-[15px] h-[15px]" strokeWidth={1.9} />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Inline Prayer Time Notification */}
