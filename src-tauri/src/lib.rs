@@ -62,15 +62,34 @@ fn center_window_top(window: &tauri::WebviewWindow, logical_width: f64, logical_
     }
 }
 
+fn center_window_middle(window: &tauri::WebviewWindow, logical_width: f64, logical_height: f64) {
+    let _ = window.set_size(LogicalSize::new(logical_width, logical_height));
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let scale = monitor.scale_factor();
+        let monitor_w = monitor.size().width as f64 / scale;
+        let monitor_h = monitor.size().height as f64 / scale;
+        let x = (monitor_w - logical_width) / 2.0;
+        let y = (monitor_h - logical_height) / 2.0;
+        let _ = window.set_position(LogicalPosition::new(x, y.max(0.0)));
+    }
+}
+
 #[tauri::command]
-fn set_notch_expanded(app: tauri::AppHandle, expanded: bool) {
+fn set_window_mode(app: tauri::AppHandle, mode: String) {
     if let Some(window) = app.get_webview_window("main") {
-        if expanded {
-            center_window_top(&window, 460.0, 230.0);
-        } else {
-            center_window_top(&window, 340.0, 48.0);
+        match mode.as_str() {
+            "modal" => center_window_middle(&window, 560.0, 640.0),
+            "welcome" => center_window_middle(&window, 440.0, 440.0),
+            "expanded" => center_window_top(&window, 620.0, 360.0),
+            _ => center_window_top(&window, 440.0, 108.0),
         }
     }
+}
+
+#[tauri::command]
+fn set_notch_expanded(app: tauri::AppHandle, expanded: bool) {
+    let mode = if expanded { "expanded" } else { "collapsed" }.to_string();
+    set_window_mode(app, mode);
 }
 
 #[tauri::command]
@@ -202,11 +221,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_system_metrics,
             set_notch_expanded,
+            set_window_mode,
             register_toggle_shortcut
         ])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
-                center_window_top(&window, 560.0, 68.0);
+                center_window_middle(&window, 440.0, 440.0);
             }
 
             let show_i = MenuItem::with_id(app, "show", "إظهار النوتش", true, None::<&str>)?;

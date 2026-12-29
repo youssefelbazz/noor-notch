@@ -87,14 +87,20 @@ export async function setAutoStartSafe(enabled: boolean): Promise<void> {
   }
 }
 
-export async function resizeNotchWindow(expanded: boolean): Promise<void> {
+export type WindowMode = "collapsed" | "expanded" | "welcome" | "modal";
+
+export async function setWindowModeSafe(mode: WindowMode): Promise<void> {
   if (!isTauriEnv()) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("set_notch_expanded", { expanded });
+    await invoke("set_window_mode", { mode });
   } catch {
     // ignore in browser preview
   }
+}
+
+export async function resizeNotchWindow(expanded: boolean): Promise<void> {
+  await setWindowModeSafe(expanded ? "expanded" : "collapsed");
 }
 
 export async function registerGlobalShortcutSafe(shortcut: string): Promise<void> {

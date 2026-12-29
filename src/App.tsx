@@ -32,9 +32,9 @@ import {
   playSoftChime,
   readClipboardSafe,
   registerGlobalShortcutSafe,
-  resizeNotchWindow,
   sendNativeNotificationSafe,
   setAutoStartSafe,
+  setWindowModeSafe,
 } from "./utils/tauriBridge";
 import { PrayerTab } from "./components/PrayerTab";
 import { DhikrTab } from "./components/DhikrTab";
@@ -458,8 +458,16 @@ export default function App() {
   }, [settings.toggleShortcut, settingsOpen, inTauri]);
 
   useEffect(() => {
-    void resizeNotchWindow(expanded || settingsOpen);
-  }, [expanded, settingsOpen]);
+    if (showWelcome) {
+      void setWindowModeSafe("welcome");
+    } else if (settingsOpen) {
+      void setWindowModeSafe("modal");
+    } else if (expanded) {
+      void setWindowModeSafe("expanded");
+    } else {
+      void setWindowModeSafe("collapsed");
+    }
+  }, [expanded, settingsOpen, showWelcome]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -665,8 +673,10 @@ export default function App() {
       {/* Persistent hidden audio element for Quran Radio */}
       <audio ref={radioAudioRef} preload="none" />
 
-      {/* Dynamic Island / MacBook Notch */}
-      {settings.islandEnabled && !shouldHideAuto && (
+      {/* Dynamic Island / MacBook Notch (hidden only while centered modal is open inside Tauri) */}
+      {settings.islandEnabled &&
+        !shouldHideAuto &&
+        !(inTauri && (showWelcome || settingsOpen)) && (
         <div
           className="relative inline-flex items-start justify-center"
           style={{
@@ -1071,7 +1081,9 @@ export default function App() {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-[2px]"
+            className={`fixed inset-0 z-50 flex items-center justify-center ${
+              inTauri ? "p-2 bg-transparent" : "p-4 bg-black/30 backdrop-blur-[2px]"
+            }`}
             onClick={closeSettings}
           >
             <div onClick={(e) => e.stopPropagation()}>

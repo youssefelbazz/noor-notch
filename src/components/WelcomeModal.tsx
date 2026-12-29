@@ -1,17 +1,21 @@
 import React from "react";
 import { Heart, Moon } from "lucide-react";
+import { isTauriEnv } from "../utils/tauriBridge";
 
 interface WelcomeModalProps {
   onDismiss: () => void;
 }
 
 export const WelcomeModal: React.FC<WelcomeModalProps> = ({ onDismiss }) => {
+  const inTauri = isTauriEnv();
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
+      className={`fixed inset-0 z-[60] flex items-center justify-center p-2 ${
+        inTauri ? "bg-transparent" : "bg-black/65 backdrop-blur-md p-4"
+      }`}
     >
-      <div className="apple-notch w-[404px] max-w-[94vw] rounded-[28px] border border-white/[0.08] p-6 text-center space-y-4">
+      <div className="apple-notch w-[404px] max-w-[96vw] rounded-[28px] border border-white/[0.1] p-6 text-center space-y-4">
         <div className="mx-auto w-12 h-12 rounded-[16px] apple-card flex items-center justify-center">
           <Moon className="w-6 h-6 text-[#f5d58c]" strokeWidth={1.85} />
         </div>

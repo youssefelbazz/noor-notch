@@ -179,7 +179,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = await checkForUpdatesSafe();
     if (!res.available) {
       setUpdateStatus(
-        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.0) ✓" : "You're on the latest version (v1.0.0) ✓"
+        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.1) ✓" : "You're on the latest version (v1.0.1) ✓"
       );
       setUpdating(false);
       return;
@@ -1132,8 +1132,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               description={
                 updateStatus ||
                 (isRtl
-                  ? "الإصدار الحالي v1.0.0 — تحديث تلقائي من GitHub"
-                  : "Current version v1.0.0 — auto-update via GitHub")
+                  ? "الإصدار الحالي v1.0.1 — تحديث تلقائي من GitHub"
+                  : "Current version v1.0.1 — auto-update via GitHub")
               }
             />
             <button
