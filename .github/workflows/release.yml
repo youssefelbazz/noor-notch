@@ -42,6 +42,9 @@ jobs:
 
             ---
             Download the Windows installer (`.exe` / `.msi`) below to run **Noor Notch**.
+
+            > **ملاحظة (Windows SmartScreen):** قد تظهر رسالة *Windows protected your PC* عند أول تشغيل لأن البرنامج مفتوح المصدر ومجاني بدون شهادة توقيع مدفوعة — اضغط **`More info`** ثم **`Run anyway`**. *(The app is 100% open source and safe — click **More info → Run anyway**.)*
+
             إن أعجبك البرنامج، شاركه مع أصدقائك بنية الأجر والدعاء.
           releaseDraft: false
           prerelease: false
