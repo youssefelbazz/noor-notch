@@ -99,6 +99,9 @@
 .apple-notch[data-island-theme="light"] .text-\[\#8e8e93\] {
   color: #6e6e73 !important;
 }
+.apple-notch[data-island-theme="light"] .text-\[\#d1d1d6\] {
+  color: #2c2c2e !important;
+}
 .apple-notch[data-island-theme="light"] .text-\[\#f5e6c8\],
 .apple-notch[data-island-theme="light"] .text-\[\#f5d58c\] {
   color: #0a84ff !important;
@@ -207,14 +210,9 @@
   color: #ffffff;
 }
 
-/* Inside Tauri WebView2: disable heavy multi-property geometry transitions that glitch during native Win32 resize */
-.in-tauri .apple-notch {
-  transition: opacity 150ms ease, background 180ms ease !important;
-  backface-visibility: hidden;
-  transform: translateZ(0);
-}
+/* Inside Tauri WebView2: keep the EXACT same buttery browser CSS transitions now that the OS window is stationary! */
 .in-tauri .apple-content-enter {
-  animation: appleFadeIn 150ms ease-out both;
+  animation: appleFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .in-tauri .apple-notch,
 .in-tauri .apple-notch[data-island-theme="liquid"],
@@ -318,6 +316,46 @@ input[type="number"].no-native-spin::-webkit-outer-spin-button {
 input[type="number"].no-native-spin {
   -moz-appearance: textfield;
   appearance: textfield;
+}
+
+/* Verse countdown shrinking perimeter border */
+@keyframes verseBorderShrink {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 100;
+  }
+}
+
+.verse-border-progress {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  animation: verseBorderShrink 15s linear forwards;
+}
+
+.verse-close-btn {
+  background: rgba(255, 255, 255, 0.14);
+  color: #e5e5ea;
+}
+.verse-close-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+.apple-notch[data-island-theme="light"] .verse-close-btn {
+  background: rgba(0, 0, 0, 0.08);
+  color: #2c2c2e;
+}
+.apple-notch[data-island-theme="light"] .verse-close-btn:hover {
+  background: rgba(0, 0, 0, 0.16);
+  color: #111113;
+}
+
+.dhikr-dua-note {
+  color: #e5e5ea;
+}
+.apple-notch[data-island-theme="light"] .dhikr-dua-note {
+  color: #1c1c1e !important;
 }
 
 .tabular-nums {

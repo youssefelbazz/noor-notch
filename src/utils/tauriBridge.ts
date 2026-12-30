@@ -79,6 +79,13 @@ export async function writeClipboardSafe(text: string): Promise<boolean> {
 export async function setAutoStartSafe(enabled: boolean): Promise<void> {
   if (!isTauriEnv()) return;
   try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_autostart_enabled", { enabled });
+    return;
+  } catch {
+    // fall through to plugin API
+  }
+  try {
     const { enable, disable } = await import("@tauri-apps/plugin-autostart");
     if (enabled) await enable();
     else await disable();
@@ -87,7 +94,27 @@ export async function setAutoStartSafe(enabled: boolean): Promise<void> {
   }
 }
 
-export type WindowMode = "collapsed" | "expanded" | "welcome" | "modal";
+export async function syncAutoStartSafe(enabled: boolean): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("sync_autostart_on_boot", { enabled });
+  } catch {
+    // ignore if unavailable
+  }
+}
+
+export type WindowMode = "notch" | "collapsed" | "expanded" | "welcome" | "modal";
+
+export async function quitAppSafe(): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("quit_app");
+  } catch {
+    // ignore
+  }
+}
 
 export async function openExternalUrlSafe(url: string): Promise<void> {
   if (isTauriEnv()) {
@@ -102,18 +129,26 @@ export async function openExternalUrlSafe(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-export async function setWindowModeSafe(
-  mode: WindowMode,
-  customPos?: { x: number; y: number } | null
+export async function setWindowModeSafe(mode: WindowMode): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_window_mode", { mode });
+  } catch {
+    // ignore in browser preview
+  }
+}
+
+export async function updateHitRectSafe(
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
 ): Promise<void> {
   if (!isTauriEnv()) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("set_window_mode", {
-      mode,
-      customX: customPos ? customPos.x : null,
-      customY: customPos ? customPos.y : null,
-    });
+    await invoke("update_hit_rect", { left, top, right, bottom });
   } catch {
     // ignore in browser preview
   }
@@ -129,15 +164,38 @@ export async function startWindowDragSafe(): Promise<void> {
   }
 }
 
-export async function getWindowCenterSafe(): Promise<{ x: number; y: number } | null> {
-  if (!isTauriEnv()) return null;
+export interface NotchPositionInfo {
+  isCustom: boolean;
+  isDetached: boolean;
+}
+
+export async function startNotchMoveSafe(): Promise<void> {
+  if (!isTauriEnv()) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const pos = await invoke<[number, number] | null>("get_window_center");
-    if (!pos) return null;
-    return { x: pos[0], y: pos[1] };
+    await invoke("start_notch_move");
   } catch {
-    return null;
+    // ignore
+  }
+}
+
+export async function resetNotchPositionSafe(): Promise<void> {
+  if (!isTauriEnv()) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("reset_notch_position");
+  } catch {
+    // ignore
+  }
+}
+
+export async function getNotchPositionInfoSafe(): Promise<NotchPositionInfo> {
+  if (!isTauriEnv()) return { isCustom: false, isDetached: false };
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<NotchPositionInfo>("get_notch_position_info");
+  } catch {
+    return { isCustom: false, isDetached: false };
   }
 }
 

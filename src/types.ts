@@ -93,7 +93,6 @@ export interface AppSettings {
   openOnHover: boolean;
   distanceFromTop: number; // 0..48 px
   islandScale: number; // 0.85..1.2
-  notchPos: { x: number; y: number } | null;
   lightOutline: boolean;
   glassBackground: boolean;
   showNotifications: boolean;
@@ -115,6 +114,7 @@ export interface AppSettings {
   showVerseInPill: boolean;
   autoStart: boolean;
   pinnedOpen: boolean;
+  positionLocked: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -127,7 +127,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   openOnHover: true,
   distanceFromTop: 0,
   islandScale: 1,
-  notchPos: null,
   lightOutline: false,
   glassBackground: false,
   showNotifications: true,
@@ -146,6 +145,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   waterSoundEnabled: true,
   verseIntervalMin: 10,
   showVerseInPill: true,
-  autoStart: false,
+  autoStart: true,
   pinnedOpen: false,
+  positionLocked: false,
 };

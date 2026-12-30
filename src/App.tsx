@@ -6,7 +6,6 @@ import {
   Check,
   Droplets,
   Folder,
-  GripHorizontal,
   Moon,
   Paperclip,
   Radio,
@@ -14,6 +13,7 @@ import {
   Sun,
   Timer,
   Volume2,
+  X,
 } from "lucide-react";
 import { detectCityIdFromTimezone, getCityById } from "./data/cities";
 import { QURAN_VERSES } from "./data/verses";
@@ -28,15 +28,19 @@ import {
 import { computePrayerSchedule, formatCountdown } from "./utils/prayer";
 import {
   fetchSystemMetrics,
-  getWindowCenterSafe,
+  getNotchPositionInfoSafe,
   isTauriEnv,
   playSoftChime,
+  quitAppSafe,
   readClipboardSafe,
   registerGlobalShortcutSafe,
+  resetNotchPositionSafe,
   sendNativeNotificationSafe,
   setAutoStartSafe,
   setWindowModeSafe,
-  startWindowDragSafe,
+  startNotchMoveSafe,
+  syncAutoStartSafe,
+  updateHitRectSafe,
 } from "./utils/tauriBridge";
 import { PrayerTab } from "./components/PrayerTab";
 import { DhikrTab } from "./components/DhikrTab";
@@ -51,6 +55,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { WelcomeModal } from "./components/WelcomeModal";
 
 const SETTINGS_KEY = "noor-notch-apple-v5";
+const AUTOSTART_MIGRATION_KEY = "noor-notch-autostart-default-on-v1";
 const WELCOME_KEY = "noor-notch-welcome-seen-v1";
 const WATER_KEY = "noor-notch-water-v1";
 
@@ -58,22 +63,25 @@ function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) {
-      return { ...DEFAULT_SETTINGS, cityId: detectCityIdFromTimezone() };
+      localStorage.setItem(AUTOSTART_MIGRATION_KEY, "1");
+      return { ...DEFAULT_SETTINGS, cityId: detectCityIdFromTimezone(), autoStart: true };
     }
     const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } as AppSettings;
+    // One-time upgrade so users from older builds (where default was false) get auto-start enabled once.
+    if (!localStorage.getItem(AUTOSTART_MIGRATION_KEY)) {
+      merged.autoStart = true;
+      localStorage.setItem(AUTOSTART_MIGRATION_KEY, "1");
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+    }
     if (!["apple", "liquid", "midnight", "light"].includes(merged.islandTheme)) {
       merged.islandTheme = DEFAULT_SETTINGS.islandTheme;
     }
     if (!["raindrop", "silent"].includes(merged.prayerSound)) {
       merged.prayerSound = "raindrop";
     }
-    // Clear any stale v1.0.3 top-left saved position so center-anchor stays accurate
-    if (merged.notchPos && merged.notchPos.y > 40 && merged.style === "notch") {
-      merged.notchPos = null;
-    }
     return merged;
   } catch {
-    return { ...DEFAULT_SETTINGS, cityId: detectCityIdFromTimezone() };
+    return { ...DEFAULT_SETTINGS, cityId: detectCityIdFromTimezone(), autoStart: true };
   }
 }
 
@@ -124,7 +132,31 @@ export default function App() {
   );
 
   const [verseIndex, setVerseIndex] = useState<number>(0);
+  const [verseShowSeq, setVerseShowSeq] = useState<number>(0);
   const [pillMode, setPillMode] = useState<"status" | "verse">("status");
+  const verseTimerRef = useRef<number | null>(null);
+
+  const clearVerseTimer = () => {
+    if (verseTimerRef.current !== null) {
+      window.clearTimeout(verseTimerRef.current);
+      verseTimerRef.current = null;
+    }
+  };
+
+  const dismissVerseAlert = () => {
+    clearVerseTimer();
+    setPillMode("status");
+  };
+
+  const showVersePill = () => {
+    clearVerseTimer();
+    setVerseShowSeq((s) => s + 1);
+    setPillMode("verse");
+    verseTimerRef.current = window.setTimeout(() => {
+      setPillMode("status");
+      verseTimerRef.current = null;
+    }, 15000);
+  };
 
   // Persistent Quran Radio state (keeps playing across tabs & when collapsed!)
   const radioAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -287,6 +319,13 @@ export default function App() {
   // Clipboard (Paperclip) & File Shelf state
   const [clipboardEntries, setClipboardEntries] = useState<ClipboardEntry[]>([]);
   const [shelfFiles, setShelfFiles] = useState<ShelfFile[]>([]);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const [hasCustomPos, setHasCustomPos] = useState<boolean>(false);
+  const [isDetachedFromTop, setIsDetachedFromTop] = useState<boolean>(false);
+  const [previewPos, setPreviewPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const suppressNextClickRef = useRef<boolean>(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<boolean>(false);
   const [volumeLevel, setVolumeLevel] = useState<number>(65);
   const [volumeHudVisible, setVolumeHudVisible] = useState<boolean>(false);
@@ -349,34 +388,88 @@ export default function App() {
     }
   };
 
-  const lastResizeAtRef = useRef<number>(0);
-  const wasModalRef = useRef<boolean>(false);
+  const notchBoxRef = useRef<HTMLDivElement | null>(null);
+  const wasModalRef = useRef<boolean>(true);
+
+  // Close right-click context menu on outside click or Escape
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
+
+  // Sync the live pixel bounding box to Rust for seamless click-through on empty areas!
+  useEffect(() => {
+    if (!inTauri || showWelcome || settingsOpen) return;
+    const syncRect = () => {
+      const el = notchBoxRef.current;
+      if (!el) return;
+      let r = el.getBoundingClientRect();
+      let left = r.left;
+      let top = r.top;
+      let right = r.right;
+      let bottom = r.bottom;
+      // Include open right-click context menu inside interactive hit rect!
+      if (contextMenuRef.current) {
+        const mr = contextMenuRef.current.getBoundingClientRect();
+        left = Math.min(left, mr.left);
+        top = Math.min(top, mr.top);
+        right = Math.max(right, mr.right);
+        bottom = Math.max(bottom, mr.bottom);
+      }
+      void updateHitRectSafe(left, top, right, bottom);
+    };
+    syncRect();
+    const ro = new ResizeObserver(syncRect);
+    if (notchBoxRef.current) ro.observe(notchBoxRef.current);
+    const id = window.setInterval(syncRect, 120);
+    return () => {
+      ro.disconnect();
+      window.clearInterval(id);
+    };
+  }, [inTauri, expanded, contextMenu, showWelcome, settingsOpen, pillMode, settings.style, settings.distanceFromTop, settings.islandScale, settings.sizeWhenOpen]);
 
   const hasActivePillAlert =
-    (Boolean(prayerAlertName) || waterAlertActive || timerDoneAlert) &&
+    (Boolean(prayerAlertName) ||
+      waterAlertActive ||
+      timerDoneAlert ||
+      (pillMode === "verse" && settings.showVerseInPill)) &&
     settings.showNotifications;
 
   const handlePointerEnter = () => {
     cancelLeaveTimer();
-    if (Date.now() - lastResizeAtRef.current < 240) return;
     // Keep the collapsed bar steady while an actionable alert ("تم") is showing
     if (settings.openOnHover && !settingsOpen && !hasActivePillAlert) {
-      lastResizeAtRef.current = Date.now();
       setExpanded(true);
     }
   };
 
   const handlePointerLeave = () => {
     if (!settings.openOnHover || settings.pinnedOpen || settingsOpen) return;
-    if (Date.now() - lastResizeAtRef.current < 260) return;
     cancelLeaveTimer();
     leaveTimerRef.current = window.setTimeout(() => {
-      lastResizeAtRef.current = Date.now();
       setExpanded(false);
-    }, 260);
+    }, 220);
   };
 
-  useEffect(() => () => cancelLeaveTimer(), []);
+  useEffect(() => {
+    return () => {
+      cancelLeaveTimer();
+      clearVerseTimer();
+    };
+  }, []);
 
   const addClipboardText = (text: string) => {
     setClipboardEntries((prev) => {
@@ -434,6 +527,94 @@ export default function App() {
     });
   };
 
+  // Sync saved notch position state & listen for live updates from Rust drag/reset
+  useEffect(() => {
+    void getNotchPositionInfoSafe().then((info) => {
+      setHasCustomPos(info.isCustom);
+      setIsDetachedFromTop(info.isDetached);
+    });
+    if (!inTauri) return;
+    let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/event").then(({ listen }) => {
+      listen<{ isCustom: boolean; isDetached: boolean }>(
+        "notch-position-changed",
+        (ev) => {
+          setHasCustomPos(ev.payload.isCustom);
+          setIsDetachedFromTop(ev.payload.isDetached);
+          window.setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 80);
+        }
+      ).then((fn) => {
+        unlisten = fn;
+      });
+    });
+    return () => {
+      if (unlisten) unlisten();
+      if (dragCleanupRef.current) dragCleanupRef.current();
+    };
+  }, [inTauri]);
+
+  const handleNotchPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || settings.positionLocked || settingsOpen || showWelcome) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, select, textarea, a, [role='slider']")) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startPreviewX = previewPos.x;
+    const startPreviewY = previewPos.y;
+    let started = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!started) {
+        if (Math.hypot(dx, dy) < 6) return;
+        started = true;
+        suppressNextClickRef.current = true;
+        cancelLeaveTimer();
+        if (inTauri) {
+          cleanup();
+          void startNotchMoveSafe();
+          return;
+        }
+      }
+      if (!inTauri) {
+        const nx = startPreviewX + dx;
+        const ny = Math.max(0, startPreviewY + dy);
+        setPreviewPos({ x: nx, y: ny });
+        setHasCustomPos(nx !== 0 || ny !== 0);
+        setIsDetachedFromTop(ny > 8);
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      dragCleanupRef.current = null;
+    };
+
+    const onUp = () => {
+      cleanup();
+      if (started) {
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 80);
+      }
+    };
+
+    if (dragCleanupRef.current) dragCleanupRef.current();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  // Sync Windows Startup preference on every app boot (enabled by default unless user turned it off)
+  useEffect(() => {
+    void syncAutoStartSafe(settings.autoStart);
+  }, []);
+
   // Register global shortcut on startup & listen for toggle events (Tauri + browser)
   useEffect(() => {
     void registerGlobalShortcutSafe(settings.toggleShortcut);
@@ -473,58 +654,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [settings.toggleShortcut, settingsOpen, inTauri]);
 
-  const dragStartRef = useRef<{ mx: number; my: number; ox: number; oy: number } | null>(null);
-  const [webPos, setWebPos] = useState<{ x: number; y: number }>(
-    () => settings.notchPos ?? { x: 0, y: 0 }
-  );
-
-  const handleNotchDragMouseDown = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest("button, input, select, a")) return;
-    if (inTauri) {
-      if (settingsOpen || showWelcome) return;
-      cancelLeaveTimer();
-      void startWindowDragSafe();
-      // Save the new OS window HORIZONTAL CENTER + top Y shortly after drag finishes
-      const savePos = async () => {
-        window.removeEventListener("mouseup", savePos);
-        setTimeout(async () => {
-          if (settingsOpen || showWelcome) return;
-          const pos = await getWindowCenterSafe();
-          if (pos) updateSettings({ notchPos: pos });
-        }, 120);
-      };
-      window.addEventListener("mouseup", savePos);
-      return;
-    }
-
-    // Smooth free dragging in browser preview
-    dragStartRef.current = {
-      mx: e.clientX,
-      my: e.clientY,
-      ox: webPos.x,
-      oy: webPos.y,
-    };
-    const onMove = (ev: MouseEvent) => {
-      if (!dragStartRef.current) return;
-      const next = {
-        x: dragStartRef.current.ox + (ev.clientX - dragStartRef.current.mx),
-        y: Math.max(0, dragStartRef.current.oy + (ev.clientY - dragStartRef.current.my)),
-      };
-      setWebPos(next);
-    };
-    const onUp = () => {
-      dragStartRef.current = null;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      setWebPos((curr) => {
-        updateSettings({ notchPos: curr });
-        return curr;
-      });
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
-
   // Close Settings automatically when clicking anywhere outside (Tauri blur event)
   useEffect(() => {
     if (!settingsOpen || !inTauri) return;
@@ -548,25 +677,11 @@ export default function App() {
       void setWindowModeSafe("modal");
       return;
     }
-
-    lastResizeAtRef.current = Date.now();
-    // Always snap IMMEDIATELY (0ms) back to the notch's top position after closing Settings/Welcome
-    if (wasModalRef.current) {
+    if (wasModalRef.current || !inTauri) {
       wasModalRef.current = false;
-      void setWindowModeSafe(expanded ? "expanded" : "collapsed", settings.notchPos);
-      return;
+      void setWindowModeSafe("notch");
     }
-
-    if (expanded) {
-      void setWindowModeSafe("expanded", settings.notchPos);
-      return;
-    }
-    const t = window.setTimeout(() => {
-      lastResizeAtRef.current = Date.now();
-      void setWindowModeSafe("collapsed", settings.notchPos);
-    }, 180);
-    return () => window.clearTimeout(t);
-  }, [expanded, settingsOpen, showWelcome, settings.notchPos]);
+  }, [settingsOpen, showWelcome, inTauri]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -589,13 +704,12 @@ export default function App() {
         const nextIdx = (i + 1) % QURAN_VERSES.length;
         const nextVerse = QURAN_VERSES[nextIdx];
         if (settings.showVerseInPill && settings.showNotifications) {
-          setPillMode("verse");
+          showVersePill();
           if (settings.islandSounds) playSoftChime();
           void sendNativeNotificationSafe(
             `آية قرآنية • سورة ${nextVerse.surah}`,
             `﴿ ${nextVerse.text} ﴾`
           );
-          setTimeout(() => setPillMode("status"), 15000);
         }
         return nextIdx;
       });
@@ -621,7 +735,6 @@ export default function App() {
 
   const closeSettings = () => {
     cancelLeaveTimer();
-    lastResizeAtRef.current = Date.now();
     setSettingsOpen(false);
     setExpanded(false);
   };
@@ -729,13 +842,25 @@ export default function App() {
   }, [settings.enabledTabs, activeTab, tabs]);
 
   // Style & size calculations from macOS Settings
-  const isNotchStyle = settings.style === "notch";
+  const isNotchStyle = settings.style === "notch" && !isDetachedFromTop;
   const shouldHideAuto =
     settings.style === "auto" &&
     !expanded &&
     !waterAlertActive &&
     pillMode !== "verse" &&
     !settingsOpen;
+
+  const isShowingVersePill =
+    !expanded &&
+    pillMode === "verse" &&
+    settings.showVerseInPill &&
+    settings.showNotifications &&
+    !brightnessHudVisible &&
+    !volumeHudVisible &&
+    !copiedNotice &&
+    !timerDoneAlert &&
+    !prayerAlertName &&
+    !waterAlertActive;
 
   const openWidthClass =
     settings.sizeWhenOpen === "compact"
@@ -779,14 +904,13 @@ export default function App() {
         <div
           className="relative inline-flex items-start justify-center"
           style={{
-            marginTop: inTauri ? 0 : topOffset,
+            marginTop: topOffset,
             transform: inTauri
-              ? `scale(${settings.islandScale}) translateZ(0)`
-              : `translate(${webPos.x}px, ${webPos.y}px) scale(${settings.islandScale})`,
+              ? `scale(${settings.islandScale})`
+              : `translate(${previewPos.x}px, ${previewPos.y}px) scale(${settings.islandScale})`,
             transformOrigin: "top center",
-            backfaceVisibility: "hidden",
             transition: inTauri
-              ? "transform 220ms ease"
+              ? "margin-top 260ms cubic-bezier(0.25, 0.9, 0.3, 1), transform 260ms cubic-bezier(0.25, 0.9, 0.3, 1)"
               : "margin-top 260ms cubic-bezier(0.25, 0.9, 0.3, 1)",
           }}
         >
@@ -812,31 +936,76 @@ export default function App() {
             </>
           )}
 
-          {/* Body — drag from empty area or grip handle, crisp GPU-backed animation */}
+          {/* Body — always fixed at top-center, exact same 60fps browser transitions inside Tauri */}
           <div
+            ref={notchBoxRef}
             data-island-theme={settings.islandTheme}
             onMouseEnter={handlePointerEnter}
             onMouseLeave={handlePointerLeave}
-            onMouseDown={handleNotchDragMouseDown}
+            onPointerDown={handleNotchPointerDown}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              cancelLeaveTimer();
+              const maxX = Math.max(8, window.innerWidth - 210);
+              const maxY = Math.max(8, window.innerHeight - 290);
+              setContextMenu({
+                x: Math.min(e.clientX, maxX),
+                y: Math.min(e.clientY, maxY),
+              });
+            }}
             className={`apple-notch ${glassClass} ${outlineClass} relative overflow-hidden ${
               expanded
                 ? `${openWidthClass} max-w-[94vw] max-h-[280px] ${
                     isNotchStyle ? "rounded-b-[28px] rounded-t-none" : "rounded-[26px]"
                   } px-4 pt-2 pb-4`
+                : isShowingVersePill
+                ? `w-[390px] max-w-[92vw] max-h-[155px] ${
+                    isNotchStyle ? "rounded-b-[22px] rounded-t-none" : "rounded-[24px]"
+                  } px-4 py-3 cursor-pointer`
                 : `min-w-[300px] max-h-[38px] ${
                     isNotchStyle ? "rounded-b-[16px] rounded-t-none" : "rounded-[19px]"
                   } px-4 py-1.5 cursor-pointer`
             }`}
           >
+            {/* Shrinking perimeter countdown border while a Quran verse is showing */}
+            {isShowingVersePill && (
+              <svg
+                key={`verse-ring-${verseIndex}-${verseShowSeq}`}
+                className="pointer-events-none absolute inset-0 w-full h-full z-30"
+                aria-hidden="true"
+              >
+                <rect
+                  x="1"
+                  y="1"
+                  width="calc(100% - 2px)"
+                  height="calc(100% - 2px)"
+                  rx={isNotchStyle ? 21 : 23}
+                  ry={isNotchStyle ? 21 : 23}
+                  fill="none"
+                  pathLength={100}
+                  stroke={settings.islandTheme === "light" ? "#0a84ff" : "#f5d58c"}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  className="verse-border-progress"
+                />
+              </svg>
+            )}
             {/* Collapsed Pill */}
             {!expanded && (
               <div
                 key="pill"
                 onClick={() => {
+                  if (suppressNextClickRef.current) {
+                    suppressNextClickRef.current = false;
+                    return;
+                  }
                   cancelLeaveTimer();
                   setExpanded(true);
                 }}
-                className="apple-content-enter flex items-center justify-center gap-3 text-[11.5px] whitespace-nowrap"
+                className={`apple-content-enter flex items-center justify-center gap-3 text-[11.5px] ${
+                  isShowingVersePill ? "whitespace-normal w-full" : "whitespace-nowrap"
+                }`}
               >
                 {brightnessHudVisible && settings.showBrightnessInIsland ? (
                   <div className="flex items-center gap-2.5 w-full px-1" dir="ltr">
@@ -919,11 +1088,32 @@ export default function App() {
                     </button>
                   </div>
                 ) : pillMode === "verse" && settings.showVerseInPill && settings.showNotifications ? (
-                  <div className="flex items-center gap-2 max-w-[340px] text-[#f5e6c8]">
-                    <BookOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
-                    <span className="font-quran text-[13px] truncate">
-                      ﴿ {currentVerse.text} ﴾
-                    </span>
+                  <div className="flex flex-col w-full min-h-[70px]" dir="rtl">
+                    <div className="flex items-center justify-between gap-2 h-5 shrink-0">
+                      <div className="flex items-center gap-1.5 text-[#f5d58c]">
+                        <BookOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                        <span className="text-[11px] font-medium opacity-90">
+                          سورة {currentVerse.surah}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          dismissVerseAlert();
+                        }}
+                        title={settings.language === "ar" ? "إغلاق الآية" : "Close verse"}
+                        aria-label={settings.language === "ar" ? "إغلاق الآية" : "Close verse"}
+                        className="verse-close-btn w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors"
+                      >
+                        <X className="w-3 h-3" strokeWidth={2.4} />
+                      </button>
+                    </div>
+                    <div className="flex-1 flex items-center justify-center pt-0.5 pb-4">
+                      <div className="font-quran text-[18px] leading-[1.6] text-center text-[#f5e6c8] px-2">
+                        ﴿ {currentVerse.text} ﴾
+                      </div>
+                    </div>
                   </div>
                 ) : radioPlaying ? (
                   /* Exact Apple Dynamic Island Now Playing pill when Radio is live */
@@ -1015,23 +1205,15 @@ export default function App() {
                     })}
                   </div>
 
-                  <div className="flex items-center gap-0.5">
-                    <span
-                      className="apple-tab-btn cursor-grab active:cursor-grabbing opacity-60 hover:opacity-100"
-                      title={settings.language === "ar" ? "اسحب لتحريك النوتش" : "Drag to move notch"}
-                    >
-                      <GripHorizontal className="w-[14px] h-[14px]" />
-                    </span>
-                    <button
-                      onClick={() => setSettingsOpen(true)}
-                      className={`apple-tab-btn ${
-                        settingsOpen ? "apple-tab-btn-active" : ""
-                      }`}
-                      title="Dynamic Island Settings"
-                    >
-                      <Settings className="w-[15px] h-[15px]" strokeWidth={1.9} />
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => setSettingsOpen(true)}
+                    className={`apple-tab-btn ${
+                      settingsOpen ? "apple-tab-btn-active" : ""
+                    }`}
+                    title="Dynamic Island Settings"
+                  >
+                    <Settings className="w-[15px] h-[15px]" strokeWidth={1.9} />
+                  </button>
                 </div>
 
                 {/* Inline Prayer Time Notification */}
@@ -1171,6 +1353,147 @@ export default function App() {
         </div>
       )}
 
+      {/* Authentic macOS Right-Click Context Menu (matched to screenshot) */}
+      <AnimatePresence>
+        {contextMenu && (
+          <motion.div
+            ref={contextMenuRef}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.12 }}
+            dir={settings.language === "ar" ? "rtl" : "ltr"}
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            className="fixed z-[70] w-[200px] rounded-[11px] bg-[#26272b]/95 backdrop-blur-2xl border border-white/[0.15] shadow-[0_18px_45px_rgba(0,0,0,0.65)] p-1.5 text-[12.5px] select-none"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setContextMenu(null);
+                setSettingsOpen(true);
+              }}
+              className="w-full text-start rounded-[7px] px-2.5 py-1.5 text-[#f5f5f7] hover:bg-[#0a84ff] hover:text-white transition-colors"
+            >
+              {settings.language === "ar" ? "الإعدادات" : "Settings"}
+            </button>
+
+            <button
+              type="button"
+              disabled={!hasCustomPos}
+              onClick={() => {
+                setContextMenu(null);
+                if (inTauri) {
+                  void resetNotchPositionSafe();
+                } else {
+                  setPreviewPos({ x: 0, y: 0 });
+                  setHasCustomPos(false);
+                  setIsDetachedFromTop(false);
+                }
+              }}
+              className="w-full text-start rounded-[7px] px-2.5 py-1.5 text-[#f5f5f7] disabled:text-[#6e6e73] disabled:hover:bg-transparent hover:bg-[#0a84ff] hover:text-white transition-colors"
+            >
+              {settings.language === "ar" ? "إعادة للمنتصف" : "Reset location"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setContextMenu(null);
+                updateSettings({ positionLocked: !settings.positionLocked });
+              }}
+              className="w-full flex items-center justify-between text-start rounded-[7px] px-2.5 py-1.5 text-[#f5f5f7] hover:bg-[#0a84ff] hover:text-white transition-colors"
+            >
+              <span>
+                {settings.language === "ar"
+                  ? settings.positionLocked
+                    ? "إلغاء قفل الموقع"
+                    : "تثبيت الموقع"
+                  : settings.positionLocked
+                  ? "Unlock location"
+                  : "Lock location"}
+              </span>
+              {settings.positionLocked && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setContextMenu(null);
+                updateSettings({ pinnedOpen: !settings.pinnedOpen });
+                if (!settings.pinnedOpen) setExpanded(true);
+              }}
+              className="w-full text-start rounded-[7px] px-2.5 py-1.5 text-[#f5f5f7] hover:bg-[#0a84ff] hover:text-white transition-colors"
+            >
+              {settings.language === "ar"
+                ? settings.pinnedOpen
+                  ? "إلغاء التثبيت مفتوحًا"
+                  : "تثبيت مفتوحًا"
+                : settings.pinnedOpen
+                ? "Unpin notch"
+                : "Pin notch open"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setContextMenu(null);
+                setExpanded(false);
+                setVerseIndex((i) => (i + 1) % QURAN_VERSES.length);
+                showVersePill();
+                if (settings.islandSounds) playSoftChime();
+              }}
+              className="w-full text-start rounded-[7px] px-2.5 py-1.5 text-[#f5f5f7] hover:bg-[#0a84ff] hover:text-white transition-colors"
+            >
+              {settings.language === "ar" ? "عرض آية الآن" : "Show verse now"}
+            </button>
+
+            <div className="my-1 h-px bg-white/[0.1]" />
+
+            <button
+              type="button"
+              disabled={shelfFiles.length === 0}
+              onClick={() => {
+                setContextMenu(null);
+                setShelfFiles([]);
+              }}
+              className="w-full text-start rounded-[7px] px-2.5 py-1.5 text-[#f5f5f7] disabled:text-[#6e6e73] disabled:hover:bg-transparent hover:bg-[#0a84ff] hover:text-white transition-colors"
+            >
+              {settings.language === "ar"
+                ? `مسح الرف (${shelfFiles.length})`
+                : `Clear the shelf (${shelfFiles.length})`}
+            </button>
+
+            <button
+              type="button"
+              disabled={clipboardEntries.length === 0}
+              onClick={() => {
+                setContextMenu(null);
+                setClipboardEntries([]);
+              }}
+              className="w-full text-start rounded-[7px] px-2.5 py-1.5 text-[#f5f5f7] disabled:text-[#6e6e73] disabled:hover:bg-transparent hover:bg-[#0a84ff] hover:text-white transition-colors"
+            >
+              {settings.language === "ar"
+                ? `مسح الدبوس (${clipboardEntries.length})`
+                : `Clear clipboard (${clipboardEntries.length})`}
+            </button>
+
+            <div className="my-1 h-px bg-white/[0.1]" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setContextMenu(null);
+                if (inTauri) void quitAppSafe();
+                else setExpanded(false);
+              }}
+              className="w-full text-start rounded-[7px] px-2.5 py-1.5 font-medium text-[#f5f5f7] bg-[#0a84ff]/85 hover:bg-[#0a84ff] text-white transition-colors"
+            >
+              {settings.language === "ar" ? "خروج من نور نوتش" : "Quit Noor Notch"}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* One-time First-Launch Sadaqah Jariyah Welcome Card */}
       <AnimatePresence>
         {showWelcome && (
@@ -1261,9 +1584,8 @@ export default function App() {
             onClick={() => {
               setExpanded(false);
               setVerseIndex((i) => (i + 1) % QURAN_VERSES.length);
-              setPillMode("verse");
+              showVersePill();
               if (settings.islandSounds) playSoftChime();
-              setTimeout(() => setPillMode("status"), 15000);
             }}
             className="rounded-full bg-black/50 hover:bg-black/70 border border-[#f5d58c]/40 px-3 py-1 text-[11px] text-[#f5e6c8] backdrop-blur"
           >

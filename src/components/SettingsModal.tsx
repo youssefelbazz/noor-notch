@@ -215,7 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = await checkForUpdatesSafe();
     if (!res.available) {
       setUpdateStatus(
-        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.4) ✓" : "You're on the latest version (v1.0.4) ✓"
+        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.5) ✓" : "You're on the latest version (v1.0.5) ✓"
       );
       setUpdating(false);
       return;
@@ -366,6 +366,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         soundSilent: "صامت",
         resetAll: "إعادة ضبط الإعدادات الافتراضية",
         startup: "التشغيل مع بداية ويندوز",
+        startupDesc: "مفعّل تلقائيًا — يفتح نور نوتش فور تشغيل الجهاز ويمكنك إلغاؤه في أي وقت.",
         tabs: {
           prayer: { title: "مواقيت الصلاة", desc: "العداد التنازلي ومواقيت اليوم" },
           dhikr: { title: "الأذكار (سبحة)", desc: "تسبيح وأذكار الصباح والمساء" },
@@ -445,6 +446,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         soundSilent: "Silent",
         resetAll: "Reset to default settings",
         startup: "Launch at Windows startup",
+        startupDesc: "Enabled by default — Noor Notch opens automatically when Windows starts.",
         tabs: {
           prayer: { title: "Prayer Times", desc: "Next prayer countdown & daily times" },
           dhikr: { title: "Dhikr (Tasbih)", desc: "Tasbih, morning & evening adhkar" },
@@ -1163,7 +1165,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="macos-settings-row flex items-center justify-between gap-4">
-            <RowHeader title={t.startup} />
+            <RowHeader title={t.startup} description={t.startupDesc} />
             <MacSwitch
               checked={settings.autoStart}
               onToggle={() => onChange({ autoStart: !settings.autoStart })}
@@ -1178,8 +1180,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               description={
                 updateStatus ||
                 (isRtl
-                  ? "الإصدار الحالي v1.0.4 — تحديث تلقائي من GitHub"
-                  : "Current version v1.0.4 — auto-update via GitHub")
+                  ? "الإصدار الحالي v1.0.5 — تحديث تلقائي من GitHub"
+                  : "Current version v1.0.5 — auto-update via GitHub")
               }
             />
             <button
@@ -1197,24 +1199,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Quick Reset Position + Reset All Defaults */}
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onChange({ notchPos: null, distanceFromTop: 0 })}
-            className="w-full rounded-[10px] border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-[#f5f5f7] py-2 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <span>{isRtl ? "إرجاع لأعلى المنتصف" : "Center at top"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChange({ ...DEFAULT_SETTINGS })}
-            className="w-full rounded-[10px] border border-[#ff453a]/30 bg-[#ff453a]/10 hover:bg-[#ff453a]/20 text-[#ff6961] py-2 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{t.resetAll}</span>
-          </button>
-        </div>
+        {/* Reset to defaults button */}
+        <button
+          type="button"
+          onClick={() => onChange({ ...DEFAULT_SETTINGS })}
+          className="w-full rounded-[10px] border border-[#ff453a]/30 bg-[#ff453a]/10 hover:bg-[#ff453a]/20 text-[#ff6961] py-2 text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>{t.resetAll}</span>
+        </button>
 
         {/* Quiet Sadaqah Jariyah footer */}
         <div className="pt-2 pb-1 text-center space-y-1">
