@@ -25,6 +25,7 @@ import {
   openExternalUrlSafe,
   playSoftChime,
   startWindowDragSafe,
+  UpdateCheckResult,
 } from "../utils/tauriBridge";
 import {
   ALL_TABS,
@@ -42,6 +43,11 @@ interface SettingsModalProps {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
   onClose: () => void;
+  availableUpdate?: UpdateCheckResult | null;
+  installingUpdate?: boolean;
+  updateStatusMsg?: string | null;
+  onInstallUpdate?: () => void;
+  onUpdateFound?: (res: UpdateCheckResult) => void;
 }
 
 const MacSwitch: React.FC<{
@@ -169,6 +175,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onChange,
   onClose,
+  availableUpdate,
+  installingUpdate = false,
+  updateStatusMsg = null,
+  onInstallUpdate,
+  onUpdateFound,
 }) => {
   const isRtl = settings.language === "ar";
   const [recordingShortcut, setRecordingShortcut] = useState(false);
@@ -210,28 +221,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleCheckUpdate = async () => {
+    if (availableUpdate?.available && onInstallUpdate) {
+      onInstallUpdate();
+      return;
+    }
     setUpdating(true);
     setUpdateStatus(isRtl ? "جاري التحقق من التحديثات..." : "Checking for updates...");
     const res = await checkForUpdatesSafe();
     if (!res.available) {
       setUpdateStatus(
-        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.6) ✓" : "You're on the latest version (v1.0.6) ✓"
+        isRtl ? "أنت تستخدم أحدث إصدار (v1.0.7) ✓" : "You're on the latest version (v1.0.7) ✓"
       );
       setUpdating(false);
       return;
     }
+    onUpdateFound?.(res);
     setUpdateStatus(
       isRtl
-        ? `جاري تنزيل وتثبيت التحديث v${res.version}...`
-        : `Downloading & installing v${res.version}...`
+        ? `تحديث جديد متاح (v${res.version}) — اضغط «تحديث الآن»`
+        : `New update available (v${res.version}) — click “Update now”`
     );
-    try {
-      await res.install?.();
-    } catch {
-      setUpdateStatus(isRtl ? "تعذّر تثبيت التحديث" : "Update failed");
-    } finally {
-      setUpdating(false);
-    }
+    setUpdating(false);
   };
 
   const handleCitySearch = async (e: React.FormEvent) => {
@@ -1178,20 +1188,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <RowHeader
               title={isRtl ? "التحديثات التلقائية" : "Updates"}
               description={
+                updateStatusMsg ||
                 updateStatus ||
-                (isRtl
-                  ? "الإصدار الحالي v1.0.6 — تحديث تلقائي من GitHub"
-                  : "Current version v1.0.6 — auto-update via GitHub")
+                (availableUpdate?.available
+                  ? isRtl
+                    ? `يتوفر إصدار جديد (v${availableUpdate.version}) جاهز للتثبيت`
+                    : `New version v${availableUpdate.version} is ready to install`
+                  : isRtl
+                  ? "الإصدار الحالي v1.0.7 — تحديث تلقائي من GitHub"
+                  : "Current version v1.0.7 — auto-update via GitHub")
               }
             />
             <button
               type="button"
-              disabled={updating}
+              disabled={updating || installingUpdate}
               onClick={handleCheckUpdate}
-              className="rounded-full bg-[#0a84ff] hover:bg-[#3395ff] disabled:opacity-60 text-white px-3 py-1 text-[11px] font-semibold shrink-0 transition-colors"
+              className={`rounded-full disabled:opacity-60 px-3 py-1 text-[11px] font-semibold shrink-0 transition-colors ${
+                availableUpdate?.available
+                  ? "bg-[#30d158] hover:bg-[#34d75b] text-black"
+                  : "bg-[#0a84ff] hover:bg-[#3395ff] text-white"
+              }`}
             >
-              {updating
+              {updating || installingUpdate
                 ? "..."
+                : availableUpdate?.available
+                ? isRtl
+                  ? "تحديث الآن"
+                  : "Update now"
                 : isRtl
                 ? "تحقق الآن"
                 : "Check now"}

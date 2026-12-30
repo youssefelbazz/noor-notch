@@ -1,6 +1,6 @@
 [package]
 name = "noor-notch"
-version = "1.0.6"
+version = "1.0.7"
 description = "MacBook-style black desktop notch with Prayer Times, Quran verses, Water reminders, and System Monitor."
 authors = ["Noor Notch Contributors"]
 edition = "2021"

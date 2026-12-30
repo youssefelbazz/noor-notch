@@ -4,6 +4,7 @@ import {
   BarChart3,
   BookOpen,
   Check,
+  Download,
   Droplets,
   Folder,
   Moon,
@@ -27,6 +28,7 @@ import {
 } from "./types";
 import { computePrayerSchedule, formatCountdown } from "./utils/prayer";
 import {
+  checkForUpdatesSafe,
   fetchSystemMetrics,
   getNotchPositionInfoSafe,
   isTauriEnv,
@@ -41,6 +43,7 @@ import {
   startNotchMoveSafe,
   syncAutoStartSafe,
   updateHitRectSafe,
+  UpdateCheckResult,
 } from "./utils/tauriBridge";
 import { PrayerTab } from "./components/PrayerTab";
 import { DhikrTab } from "./components/DhikrTab";
@@ -127,6 +130,11 @@ export default function App() {
   const [waterAlertActive, setWaterAlertActive] = useState<boolean>(false);
   const [prayerAlertName, setPrayerAlertName] = useState<string | null>(null);
   const lastNotifiedPrayerRef = useRef<string>("");
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
+  const lastNotifiedUpdateRef = useRef<string>("");
   const [nextWaterAt, setNextWaterAt] = useState<number>(
     () => Date.now() + loadSettings().waterIntervalMin * 60 * 1000
   );
@@ -609,6 +617,87 @@ export default function App() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
+
+  const notifyAvailableUpdate = (res: UpdateCheckResult) => {
+    if (!res.available || !res.version) return;
+    setAvailableUpdate(res);
+    setUpdateBannerDismissed(false);
+    setUpdateStatusMsg(null);
+    if (lastNotifiedUpdateRef.current !== res.version) {
+      lastNotifiedUpdateRef.current = res.version;
+      if (settings.islandSounds) playSoftChime();
+      void sendNativeNotificationSafe(
+        settings.language === "ar"
+          ? `تحديث جديد متاح لـ Noor Notch (v${res.version})`
+          : `Noor Notch update available (v${res.version})`,
+        settings.language === "ar"
+          ? "افتح النوتش واضغط «تحديث الآن» لتثبيت أحدث إصدار تلقائيًا."
+          : "Open the notch and click “Update now” to install automatically."
+      );
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!availableUpdate?.install || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateStatusMsg(
+      settings.language === "ar"
+        ? `جاري تنزيل وتثبيت التحديث v${availableUpdate.version}...`
+        : `Downloading & installing v${availableUpdate.version}...`
+    );
+    try {
+      await availableUpdate.install();
+    } catch {
+      setUpdateStatusMsg(
+        settings.language === "ar" ? "تعذّر تثبيت التحديث" : "Update failed"
+      );
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
+
+  const triggerTestUpdateAlert = () => {
+    lastNotifiedUpdateRef.current = "";
+    const demoVer = "1.0.7";
+    const demoUpdate: UpdateCheckResult = {
+      available: true,
+      version: demoVer,
+      body: "Demo local update preview",
+      install: async () => {
+        await new Promise((r) => window.setTimeout(r, 1400));
+        setUpdateStatusMsg(
+          settings.language === "ar"
+            ? "اكتملت التجربة ✓ — في النسخة الرسمية سيثبّت ويعيد التشغيل تلقائيًا"
+            : "Preview complete ✓ — real build installs & relaunches automatically"
+        );
+        window.setTimeout(() => {
+          setAvailableUpdate(null);
+          setUpdateStatusMsg(null);
+          setUpdateBannerDismissed(false);
+        }, 2800);
+      },
+    };
+    notifyAvailableUpdate(demoUpdate);
+  };
+
+  // Silent background update check on app boot (after 5s) and every 6 hours
+  useEffect(() => {
+    if (!inTauri) return;
+    let cancelled = false;
+    const checkNow = async () => {
+      const res = await checkForUpdatesSafe();
+      if (!cancelled && res.available && res.version) {
+        notifyAvailableUpdate(res);
+      }
+    };
+    const bootTimer = window.setTimeout(() => void checkNow(), 5000);
+    const intervalId = window.setInterval(() => void checkNow(), 6 * 60 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(bootTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [inTauri]);
 
   // Sync Windows Startup preference on every app boot (enabled by default unless user turned it off)
   useEffect(() => {
@@ -1177,6 +1266,16 @@ export default function App() {
                         </span>
                       </>
                     )}
+                    {availableUpdate?.available && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#0a84ff] animate-pulse shrink-0"
+                        title={
+                          settings.language === "ar"
+                            ? `تحديث جديد متاح v${availableUpdate.version}`
+                            : `Update available v${availableUpdate.version}`
+                        }
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -1207,14 +1306,73 @@ export default function App() {
 
                   <button
                     onClick={() => setSettingsOpen(true)}
-                    className={`apple-tab-btn ${
+                    className={`apple-tab-btn relative ${
                       settingsOpen ? "apple-tab-btn-active" : ""
                     }`}
-                    title="Dynamic Island Settings"
+                    title={
+                      availableUpdate?.available
+                        ? settings.language === "ar"
+                          ? `تحديث متاح v${availableUpdate.version} — الإعدادات`
+                          : `Update available v${availableUpdate.version} — Settings`
+                        : "Dynamic Island Settings"
+                    }
                   >
                     <Settings className="w-[15px] h-[15px]" strokeWidth={1.9} />
+                    {availableUpdate?.available && (
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#0a84ff] ring-2 ring-black" />
+                    )}
                   </button>
                 </div>
+
+                {/* Inline Update Available Banner */}
+                <AnimatePresence>
+                  {availableUpdate?.available && !updateBannerDismissed && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      dir={settings.language === "ar" ? "rtl" : "ltr"}
+                      className="flex items-center justify-between gap-2 rounded-[12px] bg-[#0a84ff]/15 border border-[#0a84ff]/35 px-3 py-1.5 text-[11.5px]"
+                    >
+                      <span className="text-white flex items-center gap-1.5 min-w-0 truncate">
+                        <Download className="w-3.5 h-3.5 text-[#0a84ff] shrink-0" />
+                        <span className="truncate">
+                          {updateStatusMsg ||
+                            (settings.language === "ar"
+                              ? `تحديث جديد متاح (v${availableUpdate.version})`
+                              : `New update available (v${availableUpdate.version})`)}
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={installingUpdate}
+                          onClick={() => void handleInstallUpdate()}
+                          className="rounded-full bg-[#0a84ff] hover:bg-[#3395ff] disabled:opacity-60 text-white px-2.5 py-0.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap"
+                        >
+                          {installingUpdate
+                            ? settings.language === "ar"
+                              ? "جاري..."
+                              : "..."
+                            : settings.language === "ar"
+                            ? "تحديث الآن"
+                            : "Update now"}
+                        </button>
+                        {!installingUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => setUpdateBannerDismissed(true)}
+                            title={settings.language === "ar" ? "إخفاء مؤقتًا" : "Dismiss"}
+                            aria-label={settings.language === "ar" ? "إخفاء مؤقتًا" : "Dismiss"}
+                            className="verse-close-btn w-4 h-4 rounded-full flex items-center justify-center shrink-0 transition-colors"
+                          >
+                            <X className="w-2.5 h-2.5" strokeWidth={2.5} />
+                          </button>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* Inline Prayer Time Notification */}
                 <AnimatePresence>
@@ -1447,6 +1605,22 @@ export default function App() {
               {settings.language === "ar" ? "عرض آية الآن" : "Show verse now"}
             </button>
 
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  setExpanded(true);
+                  triggerTestUpdateAlert();
+                }}
+                className="w-full text-start rounded-[7px] px-2.5 py-1.5 text-[#64d2ff] hover:bg-[#0a84ff] hover:text-white transition-colors"
+              >
+                {settings.language === "ar"
+                  ? "تجربة تنبيه التحديث (تجريبي)"
+                  : "Preview update alert (dev)"}
+              </button>
+            )}
+
             <div className="my-1 h-px bg-white/[0.1]" />
 
             <button
@@ -1526,6 +1700,11 @@ export default function App() {
                 settings={settings}
                 onChange={updateSettings}
                 onClose={closeSettings}
+                availableUpdate={availableUpdate}
+                installingUpdate={installingUpdate}
+                updateStatusMsg={updateStatusMsg}
+                onInstallUpdate={handleInstallUpdate}
+                onUpdateFound={notifyAvailableUpdate}
               />
             </div>
           </motion.div>
@@ -1596,6 +1775,15 @@ export default function App() {
             className="rounded-full bg-black/50 hover:bg-black/70 border border-[#f5d58c]/40 px-3 py-1 text-[11px] text-[#f5e6c8] backdrop-blur"
           >
             تجربة تنبيه الصلاة
+          </button>
+          <button
+            onClick={() => {
+              setExpanded(true);
+              triggerTestUpdateAlert();
+            }}
+            className="rounded-full bg-black/50 hover:bg-black/70 border border-[#0a84ff]/50 px-3 py-1 text-[11px] text-[#64d2ff] backdrop-blur"
+          >
+            تجربة تنبيه التحديث
           </button>
           <button
             onClick={() => {
